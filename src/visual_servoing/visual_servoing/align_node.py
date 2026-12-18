@@ -27,7 +27,8 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from vision_msgs.msg import Detection2DArray
 
 from visual_servoing.control import ControlParams
-from visual_servoing.geometry import decode_depth, transform_point
+from visual_servoing.geometry import (
+    carry_point, decode_depth, transform_point, yaw_from_quaternion)
 from visual_servoing.object_model import Cylinder, parse_object_shapes
 from visual_servoing.session import RUNNING, SUCCEEDED, AlignSession, SessionParams
 from visual_servoing.tracking import (
@@ -74,6 +75,9 @@ class AlignNode(Node):
         self.declare_parameter('expected_ambiguity_m', 0.03)
         # 정렬 시작 때 예상 위치 TF(map → base_link 등)를 기다리는 최대 시간 (s)
         self.declare_parameter('expected_tf_timeout', 1.0)
+        # 지연 보정: 검출은 촬영 시점 차체 기준이라, 그 뒤 움직인 만큼을 이 고정 좌표(odom)로
+        # 빼서 지금 차체 기준 위치로 바꾼다. 빈 값이면 끔. TF가 없으면 보정 없이 쓴다.
+        self.declare_parameter('odom_frame', 'odom')
         for name, value in vars(ControlParams()).items():
             self.declare_parameter(name, value)
         for name, value in vars(SessionParams()).items():
@@ -273,6 +277,27 @@ class AlignNode(Node):
                                   (tr.x, tr.y, tr.z), (q.x, q.y, q.z, q.w))
         return x, y
 
+    def base_pose(self, time):
+        """고정 좌표(odom_frame)에서 본 차체 위치 (x, y, yaw). 없으면 TransformException."""
+        tf = self.tf_buffer.lookup_transform(self.param('odom_frame'), self.param('base_frame'),
+                                             time)
+        tr, q = tf.transform.translation, tf.transform.rotation
+        return tr.x, tr.y, yaw_from_quaternion(q.x, q.y, q.z, q.w)
+
+    def compensate(self, measurement):
+        """촬영 시점 측정을 지금 차체 기준으로 옮긴다. stamp는 그대로 둔다 (놓침, 나이 판단용)."""
+        if measurement is None or not self.param('odom_frame'):
+            return measurement
+        stamp, x_b, y_b = measurement
+        try:
+            then = self.base_pose(Time(nanoseconds=round(stamp * 1e9)))
+            now = self.base_pose(Time())
+        except TransformException as e:
+            self.get_logger().warn(f'지연 보정 TF 없음, 보정 없이 진행: {e}',
+                                   throttle_duration_sec=5.0)
+            return measurement
+        return (stamp, *carry_point(x_b, y_b, then, now))
+
     def publish_cmd(self, vx, wz):
         msg = Twist()
         msg.linear.x = float(vx)
@@ -328,7 +353,7 @@ class AlignNode(Node):
                     self.get_logger().info('정렬 취소됨, 정지')
                     return result
 
-                r = session.tick(self.now_sec(), self.measurement)
+                r = session.tick(self.now_sec(), self.compensate(self.measurement))
                 self.publish_cmd(r.vx, r.wz)
 
                 if r.status != RUNNING:

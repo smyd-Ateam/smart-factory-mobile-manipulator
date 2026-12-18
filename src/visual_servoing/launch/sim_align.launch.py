@@ -8,6 +8,11 @@ Gazebo(화면 없이, ogre2) + 브리지 + 정답 검출 중계 + Align 서버�
   ros2 launch visual_servoing sim_align.launch.py camera_pose:=near
   # 같은 클래스 방해물(pin 하나 더, 목표 옆 0.18 m)을 넣어 목표를 계속 따라가는지 확인
   ros2 launch visual_servoing sim_align.launch.py camera_pose:=near distractor:=true
+  # 방해물 간격을 팀 월드 부품 간격(0.12 m)으로
+  ros2 launch visual_servoing sim_align.launch.py camera_pose:=near distractor:=true \
+    distractor_dy:=-0.12
+  # 지연 보정 끄기 (기본은 Gazebo 실제 위치 world → base_link로 보정)
+  ros2 launch visual_servoing sim_align.launch.py odom_frame:=''
   # YOLO 검출 노드(C)를 따로 띄워 /camera/image_raw → /perception/detections 로 쓸 때
   ros2 launch visual_servoing sim_align.launch.py gt_detections:=false
   # 목표를 block으로 (feat/yolo block과 같은 모양·색·label 1)
@@ -75,13 +80,17 @@ def as_block(target_model):
     return target_model
 
 
-def distractor_model(target_model):
-    """목표 pin 모델을 복사해 이름과 위치(목표 옆 y -0.18 m)만 바꾼다."""
+TARGET_POSE = '<pose>0.60 0.08 0 0 0 0</pose>'
+
+
+def distractor_model(target_model, dy=-0.18):
+    """목표 pin 모델을 복사해 이름과 위치(목표 옆 y + dy)만 바꾼다."""
     model = target_model.replace('<model name="pin_target">', '<model name="pin_distractor">')
-    return model.replace('<pose>0.60 0.08 0 0 0 0</pose>', '<pose>0.60 -0.10 0 0 0 0</pose>')
+    return model.replace(TARGET_POSE, f'<pose>0.60 {0.08 + dy:.3f} 0 0 0 0</pose>')
 
 
-def world_with_camera(template_path, pose, distractor=False, rtf=1.0, target='pin'):
+def world_with_camera(template_path, pose, distractor=False, rtf=1.0, target='pin',
+                      distractor_dy=-0.18):
     """월드 템플릿의 카메라 위치(test 값)·RTF를 바꾼 임시 SDF 경로."""
     with open(template_path, encoding='utf-8') as f:
         sdf = f.read()
@@ -99,7 +108,7 @@ def world_with_camera(template_path, pose, distractor=False, rtf=1.0, target='pi
         sdf = sdf[:start] + as_block(sdf[start:end]) + sdf[end:]
         end = sdf.index('</model>', start) + len('</model>')
     if distractor:
-        sdf = sdf[:end] + '\n' + distractor_model(sdf[start:end]) + sdf[end:]
+        sdf = sdf[:end] + '\n' + distractor_model(sdf[start:end], distractor_dy) + sdf[end:]
     out = tempfile.NamedTemporaryFile('w', suffix='.sdf', prefix='align_sim_', delete=False)
     with out:
         out.write(sdf)
@@ -119,8 +128,9 @@ def launch_setup(context):
     target = LaunchConfiguration('target').perform(context)
     if target not in ('pin', 'block'):
         raise RuntimeError(f'target은 pin 또는 block: {target!r}')
+    distractor_dy = float(LaunchConfiguration('distractor_dy').perform(context))
     world = world_with_camera(os.path.join(share, 'worlds', 'align_sim.sdf'), pose, distractor,
-                              rtf, target)
+                              rtf, target, distractor_dy)
     sim_time = {'use_sim_time': True}
 
     gazebo = ExecuteProcess(
@@ -144,8 +154,9 @@ def launch_setup(context):
     scene = Node(package='visual_servoing', executable='sim_scene_node', output='screen',
                  parameters=[sim_time, {'gt_detections': ParameterValue(
                      LaunchConfiguration('gt_detections'), value_type=bool)}])
+    # 지연 보정용 고정 좌표: sim_scene_node가 Gazebo 실제 위치로 world → base_link를 낸다
     align = Node(package='visual_servoing', executable='align_node', output='screen',
-                 parameters=[sim_time])
+                 parameters=[sim_time, {'odom_frame': LaunchConfiguration('odom_frame')}])
     return [gazebo, bridge, camera_tf, scene, align]
 
 
@@ -161,9 +172,15 @@ def generate_launch_description():
             'distractor', default_value='false',
             description='true면 같은 클래스(pin) 방해물을 목표 옆에 하나 더 둔다'),
         DeclareLaunchArgument(
+            'distractor_dy', default_value='-0.18',
+            description='방해물 위치 = 목표 y + 이 값 (m). 팀 월드 부품 간격은 0.12'),
+        DeclareLaunchArgument(
             'target', default_value='pin', description='목표 물체 pin 또는 block'),
         DeclareLaunchArgument(
             'rtf', default_value='1.0',
             description='Gazebo 실시간 배율 목표. 검출이 느린 PC에서 0.1 등으로 낮춘다'),
+        DeclareLaunchArgument(
+            'odom_frame', default_value='world',
+            description="지연 보정 고정 좌표. ''이면 보정 끔"),
         OpaqueFunction(function=launch_setup),
     ])

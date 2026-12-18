@@ -7,9 +7,10 @@ ROS에 의존하지 않는다. 액션 서버는 제어 주기마다 tick()을 �
 1. 제한 시간 초과 → ALIGN_TIMEOUT
 2. 새 측정을 lost_timeout 동안 못 받음 → OBJECT_NOT_FOUND
    (시작 시점부터 한 번도 못 본 경우, 정렬 중 놓친 경우 모두)
-   정지 후 판정 중(차체 정지)에는 lost_timeout_stopped까지 기다린다.
+   차체가 멈춰 있는 동안(첫 측정 전, 정지 후 판정 중)은 lost_timeout_stopped까지 기다린다.
    멈춰 있으면 검출이 잠깐 끊겨도 위험하지 않다 (A 통합 시험에서 CHECKING 중 1 s 끊김으로
-   실패, PR #1 2026-11-22)
+   실패, PR #1 2026-11-22). 첫 측정 전도 같다: 검출이 1 Hz에 지연 0.8 s면 첫 측정이
+   1.8 s 뒤에 와서, 1 s 기준이면 물체가 보이는데도 시작하자마자 실패했다 (2026-12-18 모의 시험)
 3. 측정값이 max_age보다 오래됨 → 정지하고 기다림
 4. 이동 중: P제어. 허용 범위 * stop_ratio 안이면 정지
 5. 정지 후: 정지 시각 + settle 이후에 찍힌 새 측정만 센다.
@@ -75,8 +76,10 @@ class AlignSession:
         if fresh_enough and measurement[0] != self.last_stamp:
             self.last_stamp = measurement[0]
             self.last_received = now
-        lost_after = (self.sp.lost_timeout if self.stopped_at is None
-                      else max(self.sp.lost_timeout, self.sp.lost_timeout_stopped))
+        # 차체가 멈춰 있는 동안(첫 측정 전, 정지 후 판정 중)은 더 기다린다
+        standing = self.last_stamp is None or self.stopped_at is not None
+        lost_after = (max(self.sp.lost_timeout, self.sp.lost_timeout_stopped) if standing
+                      else self.sp.lost_timeout)
         if now - self.last_received > lost_after:
             return self._end(FAILED, OBJECT_NOT_FOUND)
         if not fresh_enough:

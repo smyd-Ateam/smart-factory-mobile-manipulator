@@ -105,6 +105,28 @@ def transform_point(point, translation, quaternion):
     return tuple(r @ np.asarray(point, dtype=float) + np.asarray(translation, dtype=float))
 
 
+def yaw_from_quaternion(qx, qy, qz, qw):
+    """쿼터니언의 z축 회전각 (rad)."""
+    return math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+
+
+def carry_point(x, y, pose_then, pose_now):
+    """촬영 시점 base_link 좌표 (x, y)를 지금 base_link 좌표로 옮긴다 (지연 보정).
+
+    pose_then, pose_now: 고정 좌표(odom)에서 본 차체 위치 (x, y, yaw).
+    검출이 늦게 와도, 그 사이 차체가 움직인 만큼을 odom으로 빼서 지금 기준 오차를 쓴다.
+    """
+    x0, y0, a0 = pose_then
+    x1, y1, a1 = pose_now
+    # 촬영 시점 base_link → 고정 좌표
+    wx = x0 + x * math.cos(a0) - y * math.sin(a0)
+    wy = y0 + x * math.sin(a0) + y * math.cos(a0)
+    # 고정 좌표 → 지금 base_link
+    dx, dy = wx - x1, wy - y1
+    return (dx * math.cos(a1) + dy * math.sin(a1),
+            -dx * math.sin(a1) + dy * math.cos(a1))
+
+
 def range_bearing_error(x_b, y_b, standoff):
     """base_link 좌표 (x_b, y_b)의 물체에 대한 거리 오차, 방위 오차.
 

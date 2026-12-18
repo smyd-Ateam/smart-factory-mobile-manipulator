@@ -39,6 +39,7 @@ def generate_launch_description():
         arg('noise_px', '0.0', '모의 픽셀 노이즈 표준편차 (px)'),
         arg('noise_depth', '0.0', '모의 깊이 노이즈 표준편차 (m)'),
         arg('rviz', 'true', 'true면 RViz로 차체·물체를 위에서 본 화면 표시'),
+        arg('odom_frame', 'odom', "지연 보정 고정 좌표. ''이면 보정 끔"),
     ]
 
     mock = Node(
@@ -53,7 +54,8 @@ def generate_launch_description():
     )
     # 모의 깊이는 물체 중심까지라 표면 → 중심축 보정을 끈다 (반지름 0)
     align = Node(package='visual_servoing', executable='align_node', output='screen',
-                 parameters=[{'object_shapes': [f'{c}:0.0:1.0' for c in LABEL_TO_CLASS.values()]}])
+                 parameters=[{'object_shapes': [f'{c}:0.0:1.0' for c in LABEL_TO_CLASS.values()],
+                              'odom_frame': LaunchConfiguration('odom_frame')}])
     rviz = Node(
         package='rviz2', executable='rviz2', output='log',
         arguments=['-d', os.path.join(get_package_share_directory('visual_servoing'),

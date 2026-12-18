@@ -76,10 +76,27 @@ def test_timeout():
 
 
 def test_not_found_at_start():
-    # 물체가 뒤쪽에 있어 처음부터 안 보임
+    # 물체가 뒤쪽에 있어 처음부터 안 보임. 첫 측정 전에는 차체가 멈춰 있어 lost_timeout_stopped(3 s)
     r, _, t = simulate((0.40, 0.0, 0.0))
     assert r.status == FAILED and r.error_code == OBJECT_NOT_FOUND
-    assert t == pytest.approx(1.05, abs=0.06)
+    assert t == pytest.approx(3.05, abs=0.06)
+
+
+def test_slow_first_detection_is_not_lost():
+    """검출이 1 Hz, 지연 0.8 s면 첫 측정이 1.8 s 뒤에 온다. 그동안 차체는 안 움직이므로 기다린다."""
+    s = AlignSession(STANDOFF, 30.0, 0.0)
+    for now in (0.5, 1.0, 1.5):
+        r = s.tick(now, None)
+        assert r.status == RUNNING and (r.vx, r.wz) == (0.0, 0.0)
+    r = s.tick(1.8, (1.0, STANDOFF + 0.10, 0.0))
+    assert r.status == RUNNING and r.phase == 'MOVING'
+
+
+def test_after_first_detection_moving_uses_short_timeout():
+    s = AlignSession(STANDOFF, 30.0, 0.0)
+    s.tick(1.8, (1.0, STANDOFF + 0.10, 0.0))          # 첫 측정 받고 이동 시작
+    r = s.tick(2.9, (1.0, STANDOFF + 0.10, 0.0))      # 1.1 s 동안 새 측정 없음
+    assert r.status == FAILED and r.error_code == OBJECT_NOT_FOUND
 
 
 def test_delay_alone_is_not_lost():
