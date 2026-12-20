@@ -27,6 +27,7 @@ setup(
             'kinematics_solver = mm_grasp.kinematics_solver:main',
             'fk_validator = mm_grasp.fk_validator:main',
             'motion_planner = mm_grasp.motion_planner:main',
+            'move_to_pose = mm_grasp.move_to_pose:main',
         ],
     },
 )

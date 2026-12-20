@@ -29,35 +29,100 @@
 
   </joint>
   
-  <!-- Gazebo 로봇팔 관절 위치 제어기 -->
-  <xacro:macro name="arm_joint_controller" params="joint">
+  <!-- DOFBOT gripper: Gazebo ros2_control -->
+  <xacro:unless value="$(arg fix_gripper)">
+    <ros2_control name="GazeboGripperSystem" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+
+
+      <joint name="joint1">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="joint2">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="joint3">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="joint4">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="joint5">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="gripper_joint">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="llink_joint1">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <joint name="llink_joint2">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">-1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <joint name="llink_joint3">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <joint name="rlink_joint2">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <joint name="rlink_joint3">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">-1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </ros2_control>
 
     <gazebo>
-      <plugin
-        filename="ignition-gazebo-joint-position-controller-system"
-        name="ignition::gazebo::systems::JointPositionController">
-
-        <joint_name>${joint}</joint_name>
-        <topic>/mm_robot/${joint}/cmd_pos</topic>
-
-        <p_gain>5.0</p_gain>
-        <i_gain>0.0</i_gain>
-        <d_gain>0.1</d_gain>
-        <use_velocity_commands>true</use_velocity_commands>
-        <cmd_max>0.4</cmd_max>
-
-        <initial_position>0.0</initial_position>
-
+      <plugin filename="libgz_ros2_control-system.so"
+              name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>$(find mm_description)/config/ros2_controllers.yaml</parameters>
       </plugin>
     </gazebo>
-
-  </xacro:macro>
-
-  <!-- joint1부터 joint5까지 제어기 생성 -->
-  <xacro:arm_joint_controller joint="joint1"/>
-  <xacro:arm_joint_controller joint="joint2"/>
-  <xacro:arm_joint_controller joint="joint3"/>
-  <xacro:arm_joint_controller joint="joint4"/>
-  <xacro:arm_joint_controller joint="joint5"/>
+  </xacro:unless>
 
 </robot>

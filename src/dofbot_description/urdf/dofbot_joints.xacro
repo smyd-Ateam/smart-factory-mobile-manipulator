@@ -87,7 +87,7 @@
     <parent link="link5" />
     <child link="rlink1" />
     <axis xyz="0 0 -1" />
-    <limit lower="-1.57" upper="0" effort="100" velocity="1" />
+    <limit lower="-1.67" upper="0.10" effort="100" velocity="1" />
   </joint>
   <joint name="rlink_joint2" type="continuous">
     <origin xyz="0.027229 -0.012593 -0.0025" rpy="0 0 1.1468" />

@@ -73,7 +73,7 @@ def generate_launch_description():
         launch_arguments={'gz_args': gz_args}.items(),
     )
 
-    robot_description = ParameterValue(Command(['xacro ', xacro_file, ' use_vj:=false fix_gripper:=true']), value_type=str)
+    robot_description = ParameterValue(Command(['xacro ', xacro_file, ' use_vj:=false fix_gripper:=false']), value_type=str)
     rsp = Node(
         package='robot_state_publisher',
         executable='robot_state_publisher',
@@ -147,5 +147,28 @@ def generate_launch_description():
         output='screen',
     )
 
-    return LaunchDescription(args + [software_env, gazebo, rsp, spawn, bridge,
-                                     rviz_default, rviz_gpu_node])
+    # Gazebo ros2_control 컨트롤러 자동 활성화
+    controllers = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'dofbot_arm_controller',
+            'gripper_controller',
+            '--controller-manager', '/controller_manager',
+            '--controller-manager-timeout', '180',
+            '--service-call-timeout', '60',
+            '--switch-timeout', '60',
+        ],
+        output='screen',
+    )
+
+    return LaunchDescription(args + [
+        software_env,
+        gazebo,
+        rsp,
+        spawn,
+        bridge,
+        controllers,
+        rviz_default,
+        rviz_gpu_node,
+    ])
