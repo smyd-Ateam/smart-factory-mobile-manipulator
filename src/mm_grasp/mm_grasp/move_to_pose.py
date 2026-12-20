@@ -44,8 +44,9 @@ POSES = {
 
 class MoveItTest(Node):
 
-    def __init__(self):
-        super().__init__("move_to_pose")
+    def __init__(self, name="move_to_pose", guard=None):
+        super().__init__(name)
+        self.guard = guard or (lambda: None)
 
         self.declare_parameter("pose_name", "far")
         self.declare_parameter("execute", False)
@@ -127,11 +128,22 @@ class MoveItTest(Node):
         self.positions = positions
         self.received_at = time.monotonic()
 
+    def wait_response(self, future, timeout_sec):
+        end = time.monotonic() + timeout_sec
+        while not future.done() and not future.cancelled():
+            self.guard()
+            left = end - time.monotonic()
+            if left <= 0:
+                break
+            rclpy.spin_once(self, timeout_sec=min(0.05, left))
+        self.guard()
+
     def call(self, client, request):
+        self.guard()
         future = client.call_async(request)
 
-        rclpy.spin_until_future_complete(
-            self, future, timeout_sec=30.0
+        self.wait_response(
+            future, timeout_sec=30.0
         )
 
         if not future.done():
@@ -151,7 +163,8 @@ class MoveItTest(Node):
         start = time.monotonic()
 
         while time.monotonic() - start < 10.0:
-            rclpy.spin_once(self, timeout_sec=0.2)
+            self.guard()
+            rclpy.spin_once(self, timeout_sec=0.05)
 
             if self.positions is not None and self.received_at >= start:
                 return list(self.positions)
@@ -445,11 +458,12 @@ class MoveItTest(Node):
         goal = ExecuteTrajectory.Goal()
         goal.trajectory = robot_trajectory
 
+        self.guard()
         self._goal_future = self.execute_client.send_goal_async(goal)
         future = self._goal_future
 
-        rclpy.spin_until_future_complete(
-            self, future, timeout_sec=15.0
+        self.wait_response(
+            future, timeout_sec=15.0
         )
 
         if not future.done():
@@ -469,8 +483,8 @@ class MoveItTest(Node):
         self._result_future = handle.get_result_async()
         result_future = self._result_future
 
-        rclpy.spin_until_future_complete(
-            self, result_future, timeout_sec=self.execution_timeout
+        self.wait_response(
+            result_future, timeout_sec=self.execution_timeout
         )
 
         if not result_future.done():
@@ -510,7 +524,7 @@ class MoveItTest(Node):
             raise RuntimeError("Execution result or final joint error failed verification")
 
 
-def run_manual_test(node):
+def run_pose(node, *, confirm=True):
     """Run a supervised manual test; caller owns the ROS context."""
     for client in [
         node.plan_client,
@@ -547,17 +561,18 @@ def run_manual_test(node):
         print("실제 관절 이동은 수행하지 않았습니다.")
         return
 
-    print("\n===== EXECUTION CONFIRMATION =====")
-    print(f"Current -> {node.target_name}")
-    print("Gazebo robot will move after confirmation.")
+    if confirm:
+        print("\n===== EXECUTION CONFIRMATION =====")
+        print(f"Current -> {node.target_name}")
+        print("Gazebo robot will move after confirmation.")
 
-    with open("/dev/tty", "r") as terminal:
-        print("실행하려면 E 입력: ", end="", flush=True)
-        answer = terminal.readline().strip()
+        with open("/dev/tty", "r") as terminal:
+            print("실행하려면 E 입력: ", end="", flush=True)
+            answer = terminal.readline().strip()
 
-    if answer.upper() not in ("E", "EXECUTE"):
-        print("Execution cancelled")
-        return
+        if answer.upper() not in ("E", "EXECUTE"):
+            print("Execution cancelled")
+            return
 
     node.check_floor()
 
@@ -597,7 +612,7 @@ def main(args=None):
         signal.signal(signum, interrupted)
     try:
         node = MoveItTest()
-        run_manual_test(node)
+        run_pose(node)
     except KeyboardInterrupt:
         exit_code = 130
         print("\nInterrupted. Requesting trajectory cancellation if needed.")
