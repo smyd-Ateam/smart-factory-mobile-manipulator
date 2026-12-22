@@ -4,7 +4,7 @@
 > 코드와 이 문서가 다르면 이 문서를 먼저 고치고(PR + 리뷰) 코드를 맞춘다.
 
 - 담당: A (공통 인터페이스 · 내비게이션 · 상태머신)
-- 상태: 초안 (v0.34)
+- 상태: 초안 (v0.35)
 - `TBD` = 아직 미정. 남은 항목은 6장 체크리스트 참고.
 - 본 프로젝트는 시뮬레이션(소프트웨어)만 다룬다.
 
@@ -156,7 +156,7 @@ map
 | `joint3` | 3번 | `link2` → `link3` | -1.5708 | 1.5708 | 회전축 x |
 | `joint4` | 4번 | `link3` → `link4` | -1.5708 | 1.5708 | 회전축 x |
 | `joint5` | 5번 | `link4` → `link5` | -1.5708 | 3.1416 | 손목 회전, 회전축 y |
-| `gripper_joint` | 6번 | `link5` → 오른쪽 집게 `rlink1` (나머지 집게 링크는 mimic) | -1.57 | 0 | 약 90°. 좌우 집게가 mimic 관절로 함께 움직임. 원본 이름 `grip_joint`에서 변경 (xacro 반영 완료, B). 실물 서보 각도 범위 180°(0~180°로 추정)와는 별개 |
+| `gripper_joint` | 6번 | `link5` → 오른쪽 집게 `rlink1` (나머지 집게 링크는 mimic) | -1.67 | 0.10 | URDF 기준 관절 범위. MoveIt2 기본 자세는 open=-0.20 rad, closed=-1.45 rad. 물체 크기에 따라 파지 각도 조절 (B, 2026-12-22) |
 
 - `/joint_states`의 관절 이름은 위 표의 이름을 그대로 사용한다.
 - 실물 서보 각도(°)와 URDF 관절 각도(rad)는 기준점이 다를 수 있다. 실물 코드는 joint2에 -90°, joint4에 +90° 보정을 하고 있었으므로(ㄷ자 버전 기준), 시뮬 결과를 실물로 옮길 때는 변환식을 따로 확인한다.
@@ -170,11 +170,17 @@ map
 - [x] 각 링크에 `<inertial>` (질량 · 관성) 추가
   - 완료 (B, PR #1 답변, 2026-11-21): 팔 · 그리퍼 링크에 inertial 값 추가 완료
 - [x] `base_link.STL` 확보 (팀원 제공, 크기 약 12 × 26 × 8 cm, 단위 m 확인)
-- [ ] `ros2_control` / `<gazebo>` 태그 추가
-  - 진행 (B, 2026-11-07): 새 분리형 모델 기준으로 MoveIt2 설정 재생성 (`dofbot_arm` 그룹, `home` 자세, `dofbot_arm_controller`), RViz에서 Plan → Execute 성공. 현재는 FakeSystem(가짜 하드웨어) 기준이고 Gazebo · ros2_control 연동은 아직 (`dofbot_gazebo.xacro`, `dofbot_ros2control.xacro`는 비활성화 상태)
+- [x] `ros2_control` / `<gazebo>` 태그 추가
+  - 완료 (B, 2026-12-22): MoveIt2와 ros2_control을 Gazebo에 연동하여 로봇팔 및 그리퍼 제어 검증 완료
+  - `gz_ros2_control/GazeboSimSystem` 사용
+  - 팔 제어: `dofbot_arm_controller`
+  - 그리퍼 제어: `gripper_controller`
+  - 기존 Gazebo `cmd_pos` 직접 명령 방식에서 ros2_control 기반 제어 방식으로 변경 (`feat/grasp`)
 - [x] 그리퍼 링크 · 관절, `ee_link` 추가
-  - 완료 (B, 2026-11-07~08): 그리퍼가 분리된 새 모델로 해결. 좌우 집게가 `grip_joint`와 mimic 관절로 함께 움직이고 RViz에서 개폐 확인. 이름 확정(2026-11-08): `Gripping_point_Link` → `ee_link`, `grip_joint` → `gripper_joint`, `gripper_link`는 고정 장착 기준 링크. xacro 반영 완료(B, 2026-11-08). `gripper_controller` 구성은 B 작업 예정
-  - [ ] Gazebo에서 그리퍼 mimic 관절 연동 구동 · 검증 (B) — RViz에서는 개폐 확인됐으나 Gazebo 쪽 mimic 관절 연동은 아직 해결 중 (B, PR #1 답변, 2026-11-21)
+  - 완료 (B, 2026-11-07~08): 그리퍼가 분리된 새 모델로 해결. 좌우 집게가 `grip_joint`와 mimic 관절로 함께 움직이고 RViz에서 개폐 확인. 이름 확정(2026-11-08): `Gripping_point_Link` → `ee_link`, `grip_joint` → `gripper_joint`, `gripper_link`는 고정 장착 기준 링크. xacro 반영 완료(B, 2026-11-08). 
+- [x] Gazebo에서 그리퍼 mimic 관절 연동 구동 및 검증 완료 (B, 2026-12-22)
+  - gripper_joint 명령에 따른 좌우 집게 동기화 및 개폐 동작 확인
+  - 그리퍼 관절각에 따른 개구폭 측정 완료
 - [x] 카메라 링크 · 센서 플러그인 추가
   - 진행 (B, 2026-11-08): `camera_link`, `camera_optical_frame` 추가. `dofbot_gazebo.xacro`에 RGB-D 센서(`ignition_frame_id`: `camera_optical_frame`)가 있으나 아직 비활성화 상태
   - 연동할 때 주의: 센서 토픽 이름이 `rgbd_camera/image`, `rgbd_camera/depth_image`, `rgbd_camera/camera_info` 등이라 3장 이름(`/camera/...`)과 다르다. bridge에서 3장 이름으로 맞춘다
@@ -197,7 +203,7 @@ map
 | `/camera/camera_info` | `sensor_msgs/msg/CameraInfo` | 시뮬 | C, D | `camera_optical_frame` | 카메라 내부 파라미터 |
 | `/perception/detections` | `vision_msgs/msg/Detection2DArray` | C | D, A | `camera_optical_frame` | YOLO 결과 (px) |
 | `/perception/target_pose` | `geometry_msgs/msg/PoseStamped` | C | A, D, B | `base_link` | 목표 물체 3D 위치. 최소 3 Hz, 목표 10 Hz. 물체가 안 보이면 발행 안 함 (3.3 참고) |
-| `/joint_states` | `sensor_msgs/msg/JointState` | 시뮬 / ros2_control | B, D | — | |
+| `/joint_states` | `sensor_msgs/msg/JointState` | Gazebo → `ros_gz_bridge` | B, D | — | `feat/grasp` 기준. 중복 발행 방지를 위해 `joint_state_broadcaster`는 별도로 활성화하지 않음 |
 | `/servoing/cmd_vel` | `geometry_msgs/msg/Twist` | D | 상태머신 | — | 베이스 미세 정렬용 차체 속도 명령 (팔은 고정) |
 | `/perception/target_class` | `std_msgs/msg/String` | 상태머신(A) | C | — | 이번에 잡을 물체 클래스 이름. QoS `transient_local` (나중에 켜진 노드도 마지막 값 수신) |
 | `/task_manager/state` | `std_msgs/msg/String` | 상태머신(A) | 누구나 (모니터링 · 시험) | — | 현재 단계 이름 (`IDLE`, `WAIT_READY`, `NAVIGATE`, `VERIFY_ARRIVAL`, `ALIGN`, `GRASP`, `CANCELING`, `SUCCEEDED`, `FAILED`). 단계가 바뀔 때 발행, QoS `transient_local`. QoS depth 17(11/19, 재정렬 최대+취소 경로의 최대 12개 + 여유 5. 구독 측도 17 이상 권장). 구현 완료 (A) |
@@ -251,11 +257,11 @@ behavior_server (복구 동작)                        → (기본) /cmd_vel
 | `/navigate_to_pose` | `nav2_msgs/action/NavigateToPose` | A (Nav2) | 상태머신 | Nav2 표준 |
 | `/servoing/align` | `project_interfaces/action/Align` | D | 상태머신 | 베이스 미세 정렬 (팔 고정). 필드는 4.1 참고 |
 | `/grasp/execute` | `project_interfaces/action/Grasp` | B | 상태머신 | IK 검증 및 로봇팔 이동·파지. 필드는 4.2 참고 |
-| (이름 미정) | `project_interfaces` 액션 (예정) | B | 상태머신 | 팔을 관측 자세(`observe_pose`)로 이동. B가 MoveIt2로 경로 계획 · 실행 후 성공 여부 반환. 이름 · 필드는 B가 개발하면서 초안 공유 후 확정 (B, 2026-11-09) |
+| `/arm/observe_pose` | `project_interfaces/action/ObservePose` | B | 상태머신 | MoveIt2를 이용한 관측 자세 전환 및 도달 여부 반환. 상세 규격은 4.3 참고 |
 | `/dofbot_arm_controller/follow_joint_trajectory` | `control_msgs/action/FollowJointTrajectory` | 팔 컨트롤러 | B (MoveIt) | joint1~5, `joint_trajectory_controller/JointTrajectoryController`. `ros2 action list -t`로 확인 (B, 2026-11-07, 새 모델 MoveIt 설정 기준) |
 | `/gripper_controller/gripper_cmd` | `control_msgs/action/GripperCommand` | 그리퍼 컨트롤러 | B | ros2_control 그리퍼 컨트롤러 이름을 `gripper_controller`로 설정 |
 
-> 표준 메시지로 표현 가능한 건 표준을 쓴다. `project_interfaces` 패키지는 위 커스텀 액션이 확정될 때 만든다.
+> 표준 메시지로 표현 가능한 건 표준을 쓴다. `project_interfaces` 패키지의 Align, Grasp 액션은 develop에 반영 완료. ObservePose 액션은 PR #5에서 검토 중이다.
 
 ### 4.1 `Align` 액션 (D 확정, 2026-11-09)
 
@@ -318,6 +324,38 @@ string phase                             # 현재 단계 (IK_CHECK, APPROACH, GR
 - 처음 제안의 `target_id`는 `target_class`로 바꿨다. 같은 클래스 물체가 여러 개일 때 개별 물체를 구분하는 `target_id`를 추가할지는 추후 논의.
 - 처음에는 고정된 접근 방향으로 파지한다. 물체 방향(yaw)이 필요한지는 물체 형상·크기 확정 후 B가 검토.
 - IK 실패 시 B가 `IK_FAILED`를 반환하고, 상태머신이 `/servoing/align`을 다시 호출한다
+
+### 4.3 `ObservePose` 액션 (B 확인, 2026-12-22)
+
+```
+# Goal
+string pose_name       # "far", "near", "pre_grasp"
+---
+# Result
+bool success
+string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문자열
+---
+# Feedback
+```
+
+- 액션 이름: `/arm/observe_pose`
+- 서버: B (`mm_grasp`)
+- 클라이언트: A (`mm_task_manager`)
+- 상태머신에서 관측 자세 전환 시점을 결정하고 B에게 목표 자세 이름을 전달한다.
+- B는 MoveIt2로 경로 계획 및 충돌 검사를 수행한 뒤 로봇팔을 이동하고 목표 자세 도달 여부를 반환한다.
+- 관측 자세 전환 중에는 차체를 정지한다.
+- 지원하지 않는 자세 이름이 입력되거나 기존 Goal 실행 중 추가 요청이 들어오면 거절한다.
+- 실행 중 취소 요청을 지원하며 취소된 Goal은 CANCELED 상태로 반환한다.
+
+| pose_name | 용도 |
+|---|---|
+| `far` | 원거리 물체 탐색 |
+| `near` | 근거리 물체 인식 및 1차 정렬 |
+| `pre_grasp` | 2차 정렬 및 파지 준비 |
+
+- 각 자세의 관절각은 5.6 참고.
+- B의 MoveIt2 기반 액션 서버와 A의 클라이언트 간 로컬 연동 검증 완료.
+- 전체 상태머신과의 통합 검증은 추후 진행 예정.
 
 ---
 
@@ -452,7 +490,7 @@ Nav2로 물체 근처까지 이동 → 베이스 미세 정렬(D) → IK 확인(
 | far | 이동 중 물체 찾기 · 시맨틱 맵 (원거리 탐색) | 0.55~2.00 (후보) | `observe_pose_01` | joint1 0, joint2 0, joint3 -1.1464, joint4 -0.8237, joint5 0 | 확정 |
 | near | 정렬(D) · 파지(B) (접근 · 초기 정렬) | 0.30~0.60 (후보) | `observe_pose_near` | joint1 0, joint2 -0.008482, joint3 -1.282087, joint4 -1.299052, joint5 -0.000157 | 확정 (B 선정) |
 | pre-grasp | 최종 관측 · 파지 준비 | 0.25~0.35 | `pre_grasp_pose_01` | joint1 0, joint2 -0.636802, joint3 -0.959445, joint4 -1.190737, joint5 -0.000157 | 변경 적용 완료, YOLO 검증 진행 중 |
-| grasp | 그리퍼를 물체 위치로 이동 | 0.265 (참고) | `grasp_pose_01` | joint1 0, joint2 -1.282087, joint3 -0.602873, joint4 -1.231193, joint5 -0.000157 | 참고: 도달 위치 검증용. Pre-grasp → Grasp 이동 중 충돌 · 재현 문제가 있어 MoveIt2로 해결 예정 (B) |
+| grasp | 그리퍼를 물체 위치로 이동 | 0.265 (참고) | `grasp_pose_01` | joint1 0, joint2 -1.282087, joint3 -0.602873, joint4 -1.231193, joint5 -0.000157 | 참고: 도달 위치 검증용 고정 자세. Gazebo 물체 좌표 기반 IK 및 MoveIt2 경로 계획을 이용한 파지·인양·해제·Home 복귀 검증 완료. YOLO 인식 좌표 기반 연동 예정 (B, 2026-12-22) |
 
 ※ 아직 MoveIt SRDF에 등록된 자세 아님, observations/ 파일명을 참고용으로 적음
 
@@ -479,8 +517,9 @@ Nav2로 물체 근처까지 이동 → 베이스 미세 정렬(D) → IK 확인(
 
 - Near→Pre-grasp 전환 중에는 차체를 정지시키고, 팔만 Pre-grasp 자세로 이동한다. 팔의 자세 전환이 완료된 후 `/servoing/align`을 다시 호출한다. 정렬과 팔의 자세 전환은 동시에 수행하지 않는다 (B 확인, PR #1 답변, 2026-11-21).
 - 이 흐름은 5.2(IK 실패 후 재정렬, 최대 2회)와 별개다 — 재정렬은 같은 pre-grasp 자세 안에서 standoff_m만 바꿔 다시 호출하는 것이고, 여기서 말하는 2단계는 재정렬과 무관하게 매번 거치는 고정 순서다.
-- 의존성: 이 방식은 B의 observe_pose 액션(PR #5)이 확정·구현돼야 실제로 상태머신에 반영할 수 있다. PR #5 리뷰 전까지는 설계만 문서화하고 mm_task_manager 코드는 그대로 둔다.
-- 알아둘 점: observe_pose 액션 초안(PR #5, 7b9920f)은 pre-grasp 자세 이름을 추가하는 작업을 이번에 같이 진행했다(efe20a7, pose_name "pre_grasp").
+- 관측 자세 전환은 `/arm/observe_pose` 액션을 사용한다 (4.3 참고).
+- near 자세에서 1차 정렬 완료 후 차체를 정지하고 `pre_grasp` 자세로 전환한다. 자세 전환 성공 후 2차 정렬을 수행한다.
+- B의 MoveIt2 기반 ObservePose 서버와 A의 클라이언트 간 로컬 연동 검증 완료 (2026-12-22). 전체 상태머신 및 Visual Servoing 연동 검증은 추후 진행 예정.
 - 3장 /task_manager/state 단계 목록에 이 전환 구간을 위한 서브상태가 필요한지는 추후 구현 때 결정.
 
 깊이 이미지 형식도 D가 재확인: 32FC1(m), NaN/inf는 정렬 쪽 계산에서 제외(원준님은 11/18에 32FC1 가능성이 높다고 답변, 아직 확정 아님). B도 통합 모델 RGB-D 카메라에서 32FC1 확인 (2026-11-21, WSL).
@@ -533,13 +572,17 @@ Nav2로 물체 근처까지 이동 → 베이스 미세 정렬(D) → IK 확인(
 - [ ] 물체 방향(yaw)이 파지에 필요한지 (B) — 처음엔 고정 접근 방향, 물체 확정 후 검토. 필요하면 C가 `target_pose` orientation 채움. 파지는 위에서 수직으로 접근하는 방식을 우선 검토 (B). 5축이라 IK가 어려우면 자세 제약 완화나 측면 접근 검토
 - [x] 그리퍼 컨트롤러 이름 → `gripper_controller`
 - [x] 파지 대상 물체 · YOLO 클래스 이름 → `block`, `pin`, `hex_nut`, `bolt` (5.4). `Align` · `Grasp`의 `target_class`와 같은 이름 사용
-- [ ] DOFBOT 그리퍼가 들 수 있는 무게 (B) — 벌림 폭은 위 항목에서 확정(약 6 cm). 무게는 Gazebo에서 시험용 질량으로 마찰 · 파지 안정성을 검증한 뒤 결정
+- [ ] DOFBOT 그리퍼가 들 수 있는 최대 무게 (B)
+  - Gazebo에서 평행 파지 패드를 적용하여 30g 블록을 파지하고 50mm 인양한 뒤 3초간 유지하는 실험 성공 (B, 2026-12-22, 로컬 검증)
+  - 최대 파지 가능 무게 및 반복 파지 안정성은 추가 실험 예정
 - [ ] 물체 놓는 방법 (세움/눕힘, 바닥/작업대 높이) (A, B, D)
 - [ ] 파지 후 물체를 지정된 위치에 내려놓고 관측 자세로 복귀하는 단계 (A, B) — B 언급 (2026-11-09). 내려놓을 위치, 상태머신 단계, 인터페이스 미정
 - [x] 목표 클래스 지정 방식 → `/perception/target_class` (`std_msgs/msg/String`, `transient_local`)
 - [x] 관측 자세(observe pose) 관절 값 (B, C) → far · near · pre-grasp 관절 값 확정 (5.6, 2026-11-15). 카메라가 `link4`라 joint1~4 값에 따라 시점이 바뀌므로 C의 합성 데이터 시점 기준이 됨
-  - [ ] MoveIt SRDF에 자세 이름 등록 (B) — 지금은 `observations/` 파일명만 참고용
-  - [ ] 팔을 관측 자세로 보내는 액션 (B) — 상태머신이 요청, B가 MoveIt2로 실행 후 성공 여부 반환 (4장). A 초안 PR #5 리뷰 대기
+  - [ ] MoveIt SRDF에 자세 이름 등록 (B) — 현재 `move_to_pose.py`의 `POSES`에서 관절각 관리
+  - [x] MoveIt2 기반 관측 자세 전환 액션 서버 구현 및 로컬 동작 검증 (B, 2026-12-22)
+  - [x] ObservePose 서버와 상태머신 측 클라이언트 간 로컬 연동 검증 (A, B)
+  - [ ] 전체 상태머신 및 2단계 정렬 통합 검증 (A, B, D)
 - [x] pre-grasp 숙임각 69.3° 반영 (A, B) — B가 `feat/grasp`에서 약 84° → 69.3°로 변경(5.6 참고). 5.6 표 · 카메라 TF 반영 완료(B 확인, PR #1 답변, 2026-11-21). 황동 pin 재학습·검출 재시험은 별도 진행 중(인수인계 문서 참고)
 - [ ] grasp 자세 카메라 TF (B) — 5.6 표에 아직 없음
 - [x] 정렬 완료 거리를 조정 (D) — C 요청(PR #3, 당시 약 0.22~0.28 m)에서 시작해, near 0.40 m / pre-grasp 0.35 m 2단계 값으로 확정(5.6, D 제안 PR #1 id 7066535320 · C 동의 id 7075009411, 2026-11-21~22). 재시도별 값(5.2)과 Nav2 목표 거리(5.5)도 함께 갱신
@@ -552,9 +595,9 @@ Nav2로 물체 근처까지 이동 → 베이스 미세 정렬(D) → IK 확인(
 - [ ] 카메라 해상도 (C) — 320×240(현재 테스트 값)과 640×480을 첫 학습 때 비교, RTF 영향도 함께 확인. YOLOv8n CPU 추론은 640 입력 약 7.8 Hz, 320 입력 약 13.6 Hz (C 측정)
 - [x] 상태머신 구현 방식 → 직접 만든 Python 노드 (`mm_task_manager`, `feat/state-machine`). 이동 단계 규칙은 5.5
 - [x] `project_interfaces` 패키지 (Align, Grasp 액션) → develop에 머지 완료 (PR #2)
-  - [ ] 관측 자세 액션 추가 — PR #5 초안 확정 후
+  - [ ] ObservePose 액션 공통 브랜치 반영 — PR #5 제안 규격으로 로컬 연동 검증 완료 (A, B, 2026-12-22). PR 리뷰 및 머지 예정
 - [x] 상태머신이 Align 응답을 못 받았을 때 → `timeout_sec` + 여유 뒤 취소, `ALIGN_TIMEOUT` (D 확인, 4.1)
-- [ ] Grasp 최대 소요 시간 (B) — 상태머신 제한 시간 임시 60 s (B: 60 s보다 적게 걸릴 것 같음). 그리퍼 제어 구현 후 실제 시간 보고 조정
+- [ ] Grasp 최대 소요 시간 (B) — 상태머신 제한 시간 임시 60 s. Gazebo 자동 파지 동작 검증 완료. Grasp 액션 서버 구현 및 반복 실험 후 실제 소요 시간을 측정하여 제한 시간 조정 예정
 - [ ] Grasp에 넘길 `target_pose`의 최대 나이 (B) — 정렬 완료 후 받은 값 중 stamp 기준 1.0 s 이내. C 발행 주기(최소 3 Hz, 약 0.33 s 간격)와 맞음. B 확인 필요
   - Grasp 목표는 정렬 완료 직후가 아니라, 정렬 뒤 찍힌 target_pose가 올 때까지 최대 1.0s 기다렸다 보냄 (구현 메모 — B 확인 필요, 확정 스펙 아님)
 - [x] Nav2 도착 허용 오차 → 그대로 둠. 대신 Nav2 목표를 near 1차 `standoff_m`(0.40 m) 기준으로 margin을 둬 약 0.50 m로 둠 (D, 5.5. margin 근거가 2026-11-21에 갱신됨 — 5.5 참고)
@@ -617,3 +660,4 @@ Nav2로 물체 근처까지 이동 → 베이스 미세 정렬(D) → IK 확인(
 | 2026-11-23 | v0.32 | 3.3·6장: YOLO 기본 추론 백엔드를 OpenVINO(f32)로 확정(A, 결정 필요 항목 종결). 근거는 기존 C의 Hz 실측(PyTorch 대비 평균·최소 모두 높음)과, 황동 pin 재검출 재시험이 이 Mac VM(aarch64)·다은님 WSL2(x86_64) 양쪽에서 OpenVINO(f32)로 100% 성공한 결과. `feat/yolo` 코드 쪽 실제 기본값 반영은 C 확인 후 진행 | A |
 | 2026-11-23 | v0.33 | 4.1에 같은 클래스 다수 물체 구분용 Align Goal 필드(`expected_position` · `expected_radius_m`) 제안 내용 추가(미확정): 하위 호환, 첫 프레임 최근접 선택, 반경 안 미검출 시 `OBJECT_NOT_FOUND`(C 제안, A 동의), 권장 반경 0.06 m(C 제안, 부품 간격 0.12 m 기준). 0.06 m가 5.5의 AMCL 오차(0.02~0.12 m)보다 작아 오판정 가능성이 있어 확인 필요로 기록. 좌표계 비교 방식 · 클래스 필터 관계는 D 답변 대기. 6장 체크리스트 갱신 | A |
 | 2026-11-24 | v0.34 | 5.5에 도착 오차 재측정(현재 Nav2 설정 기준, N=24) 추가. 4.1 `expected_position`·`expected_radius_m` 확정: 좌표계 비교(TF, D), 클래스 필터와 AND 관계(D), 반경 0.06→**0.08 m**로 변경 확정(A, 재측정 근거 N=24 중 0.08 m 기준 0건 초과). 다수 후보 거리차 규칙(1·2등 거리차 0.03 m 이상, D 제안) 신규 추가 — 0.03 m는 잠정값, 2물체 실측 전까지 재검토 필요로 명시. 6장 체크리스트 갱신 | A |
+| 2026-12-22 | v0.35 | MoveIt2·ros2_control·Gazebo 연동 완료 반영. 그리퍼 관절 범위 및 joint_states 발행 경로 수정. ObservePose 액션 이름 및 상세 규격(4.3) 추가. 관측 자세 전환 및 파지 실험 진행 상황 갱신 | B |
