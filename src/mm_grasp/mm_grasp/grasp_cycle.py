@@ -37,7 +37,6 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from mm_grasp.move_to_pose import MoveItTest, JOINTS
 
 W = "/world/test_room"
-D = Path.home()/"mm_pad16c_79"
 
 O = -1.130
 G = -1.1695
@@ -1411,7 +1410,6 @@ from control_msgs.action import GripperCommand
 from rclpy.action import ActionClient
 from mm_grasp.move_to_pose import POSES
 
-PAD = Path.home()/"mm_pad16c_79"
 
 OPEN = -1.130
 CLOSE = -1.1695
@@ -2216,7 +2214,8 @@ def run_cycle(execute):
             "No block or stale scene"
         )
 
-        f = PAD/"backup/block.sdf"
+        from ament_index_python.packages import get_package_share_directory
+        f = Path(get_package_share_directory("mm_grasp")) / "models/block.sdf"
 
         need(
             f.is_file(),
@@ -2287,8 +2286,10 @@ def main():
         "Wrong environment"
     )
 
+    lock_dir = Path.home() / ".cache" / "mm_grasp"
+    lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = os.open(
-        PAD,
+        lock_dir,
         os.O_RDONLY | os.O_DIRECTORY
     )
 
