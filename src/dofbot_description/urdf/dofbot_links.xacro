@@ -204,9 +204,24 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="file://$(find dofbot_description)/meshes/rlink2.stl" />
+        <mesh filename="file://$(find dofbot_description)/meshes/rlink2_back.stl" />
       </geometry>
     </collision>
+    <collision name="rlink2_pad_collision">
+      <origin xyz="0.04045 0.011320940 -0.0015" rpy="0 0 0" />
+      <geometry>
+        <box size="0.0185 0.0018 0.006" />
+      </geometry>
+    </collision>
+    <visual name="rlink2_pad_visual">
+      <origin xyz="0.04045 0.011320940 -0.0015" rpy="0 0 0" />
+      <geometry>
+        <box size="0.0185 0.0018 0.006" />
+      </geometry>
+      <material name="rlink2_pad_color">
+        <color rgba=".15 .15 .15 1" />
+      </material>
+    </visual>
   </link>
 
   <link name="llink1">
@@ -250,9 +265,24 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="file://$(find dofbot_description)/meshes/llink2.stl" />
+        <mesh filename="file://$(find dofbot_description)/meshes/llink2_back.stl" />
       </geometry>
     </collision>
+    <collision name="llink2_pad_collision">
+      <origin xyz="0.04045 -0.010897950 -0.0015" rpy="0 0 0" />
+      <geometry>
+        <box size="0.0185 0.0018 0.006" />
+      </geometry>
+    </collision>
+    <visual name="llink2_pad_visual">
+      <origin xyz="0.04045 -0.010897950 -0.0015" rpy="0 0 0" />
+      <geometry>
+        <box size="0.0185 0.0018 0.006" />
+      </geometry>
+      <material name="llink2_pad_color">
+        <color rgba=".15 .15 .15 1" />
+      </material>
+    </visual>
   </link>
 
   <link name="rlink3">
