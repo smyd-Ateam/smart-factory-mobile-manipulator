@@ -101,6 +101,15 @@ mock 노드: `mock_clock`(`/clock`), `mock_lifecycle`(`is_active`), `mock_tf`(TF
 - 종료(Ctrl-C) 시 `/cmd_vel` 0을 한 번 보낸다.
 - 결과 기록(`result_log_path`)은 부가 기능이라 못 써도 실행을 막지 않는다. 노드가 뜰 때 경로를 확인해서 못 쓰면 `result log not writable` 에러 로그만 남기고 진행한다(빈 파일은 만들지 않음). 끝날 때 쓰기가 어떤 예외로든 실패하면 `result log write failed` 에러 로그에 기록 내용(JSON 한 줄, 안 되면 `repr`)을 같이 남기고, 상태 발행과 `/cmd_vel` 0 발행(final stop)은 그대로 한다 (`result_log.py`, `test_write_record.py`).
 
+## 관측 자세 이동 `/arm/observe_pose` (제안 초안)
+
+> observe_pose는 A가 제안한 초안이고, 실제 액션 인터페이스는 B(희선님) 확인 후 확정 예정이다. B 설계와 다르면 B 쪽에 맞춰 바꾼다.
+
+- 액션: `project_interfaces/action/ObservePose` (초안). Goal `string pose_name` ("far", "near", "pre_grasp", interfaces.md 5.6. pre_grasp는 근접 정렬 2단계 전환 대비), Result `bool success`, `string error_code`(5.3 코드 이름, 성공 시 빈 문자열), Feedback 없음
+- 클라이언트: `observe_pose_client.py`의 `ObservePoseClient`. `task_manager` 노드가 만들어 두기만 하고, 상태머신 흐름에는 아직 연결하지 않았다. 넣을 위치는 Nav2 도착 확인 뒤, Align 시작 전 (B 설계가 나온 뒤 연결)
+- 결과 처리는 Align/Grasp와 같다: 목표 거부 `UNKNOWN` / `rejected`, 취소되면 detail `canceled`
+- mock: `mock_observe_pose_server` (위 세 이름이면 0.5 s 뒤 success, 그 밖의 이름은 목표 거부). 단독 시험 `test/test_observe_pose_client.py`
+
 ## 구조
 
 | 파일 | 내용 |
@@ -117,6 +126,7 @@ mock 노드: `mock_clock`(`/clock`), `mock_lifecycle`(`is_active`), `mock_tf`(TF
 | `mm_task_manager/result_log.py` | 결과 기록 (JSON 한 줄씩) |
 | `mm_task_manager/codes.py` | 실패 코드, 세부 원인 |
 | `mm_task_manager/target_pose.py` | Grasp에 넘길 `target_pose` 선택 (정렬 뒤 찍힌 1.0 s 이내 값, 없으면 미검출), 받는 쪽 안전장치 `is_valid_target_pose` |
+| `mm_task_manager/observe_pose_client.py` | 관측 자세 이동 액션 클라이언트 (제안 초안, B 확인 전, 흐름 미연결) |
 | `config/mission_test_room.yaml` | 미션 파라미터 (임시값, TODO 표시) |
 
 ## 테스트
@@ -128,7 +138,7 @@ cd src/mm_task_manager
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q test --ignore=test/launch
 ```
 
-`~/.local`에 pytest를 따로 설치한 환경에서는 ROS의 `launch_testing` 플러그인과 충돌하므로 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`을 붙인다 (`visual_servoing` README 참고). `test/launch`는 launch_testing 플러그인이 있어야 하므로 제외한다.
+`~/.local`에 pytest를 따로 설치한 환경에서는 ROS의 `launch_testing` 플러그인과 충돌하므로 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`을 붙인다 (`visual_servoing` README 참고). `test/launch`는 launch_testing 플러그인이 있어야 하므로 제외한다. `test/test_observe_pose_client.py`는 클라이언트와 mock 서버를 실제로 띄우므로 ROS 환경(`source install/setup.bash`, `project_interfaces` 빌드)이 필요하다.
 
 mock 시나리오 S1~S25 자동 시험 (launch_testing, 약 7.5분):
 
