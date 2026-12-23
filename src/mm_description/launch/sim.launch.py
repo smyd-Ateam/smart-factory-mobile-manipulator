@@ -14,8 +14,10 @@ from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription,
                             SetEnvironmentVariable)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import (Command, LaunchConfiguration,
-                                  PythonExpression)
+from launch.substitutions import (Command,
+                                  LaunchConfiguration,
+                                  PythonExpression,
+                                  PathJoinSubstitution)
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -25,8 +27,8 @@ ROBOT_NAME = 'mm_robot'
 
 def generate_launch_description():
     pkg = get_package_share_directory('mm_description')
-    xacro_file = os.path.join(pkg, 'urdf', 'mm_base.urdf.xacro')
-    world_file = os.path.join(pkg, 'worlds', WORLD_NAME + '.sdf')
+    xacro_file = os.path.join(pkg, 'urdf', 'mm_robot.urdf.xacro')
+    world_file = PathJoinSubstitution([pkg, 'worlds', LaunchConfiguration('world')])
     default_rviz_file = os.path.join(pkg, 'rviz', 'base.rviz')
     rviz_file = LaunchConfiguration('rviz_config')
 
@@ -35,6 +37,12 @@ def generate_launch_description():
     headless = LaunchConfiguration('headless')
 
     args = [
+        DeclareLaunchArgument(
+            'world',
+            default_value='test_room.sdf',
+            description='Gazebo world file name'
+        ),
+
         DeclareLaunchArgument('render_engine', default_value='ogre',
                               description='ogre 또는 ogre2 (Mac VM, WSL 모두 ogre 권장)'),
         DeclareLaunchArgument('software_gl', default_value='false',
@@ -65,7 +73,7 @@ def generate_launch_description():
         launch_arguments={'gz_args': gz_args}.items(),
     )
 
-    robot_description = ParameterValue(Command(['xacro ', xacro_file]), value_type=str)
+    robot_description = ParameterValue(Command(['xacro ', xacro_file, ' use_vj:=false fix_gripper:=false']), value_type=str)
     rsp = Node(
         package='robot_state_publisher',
         executable='robot_state_publisher',
@@ -83,6 +91,7 @@ def generate_launch_description():
     # Gazebo ↔ ROS 토픽 연결
     #   [ : Gazebo → ROS,  ] : ROS → Gazebo
     joint_state_gz = f'/world/{WORLD_NAME}/model/{ROBOT_NAME}/joint_state'
+
     bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
@@ -93,11 +102,24 @@ def generate_launch_description():
             '/tf@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V',
             '/scan@sensor_msgs/msg/LaserScan[ignition.msgs.LaserScan',
             joint_state_gz + '@sensor_msgs/msg/JointState[ignition.msgs.Model',
+
+            # RGB-D 카메라 (Gazebo -> ROS 2)
+            '/rgbd_camera/image@sensor_msgs/msg/Image[ignition.msgs.Image',
+            '/rgbd_camera/depth_image@sensor_msgs/msg/Image[ignition.msgs.Image',
+            '/rgbd_camera/camera_info@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo',
         ],
-        remappings=[(joint_state_gz, '/joint_states')],
+        remappings=[
+            (joint_state_gz, '/joint_states'),
+
+            # 공통 인터페이스에 정의된 카메라 토픽
+            ('/rgbd_camera/image', '/camera/image_raw'),
+            ('/rgbd_camera/depth_image', '/camera/depth/image_raw'),
+            ('/rgbd_camera/camera_info', '/camera/camera_info'),
+        ],
         parameters=[{'use_sim_time': True}],
         output='screen',
     )
+
 
     rviz_on = LaunchConfiguration('rviz')
     rviz_gpu = LaunchConfiguration('rviz_gpu')
@@ -125,5 +147,28 @@ def generate_launch_description():
         output='screen',
     )
 
-    return LaunchDescription(args + [software_env, gazebo, rsp, spawn, bridge,
-                                     rviz_default, rviz_gpu_node])
+    # Gazebo ros2_control 컨트롤러 자동 활성화
+    controllers = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'dofbot_arm_controller',
+            'gripper_controller',
+            '--controller-manager', '/controller_manager',
+            '--controller-manager-timeout', '180',
+            '--service-call-timeout', '60',
+            '--switch-timeout', '60',
+        ],
+        output='screen',
+    )
+
+    return LaunchDescription(args + [
+        software_env,
+        gazebo,
+        rsp,
+        spawn,
+        bridge,
+        controllers,
+        rviz_default,
+        rviz_gpu_node,
+    ])

@@ -3,7 +3,7 @@ project(mm_description)
 
 find_package(ament_cmake REQUIRED)
 
-install(DIRECTORY urdf worlds launch rviz
+install(DIRECTORY urdf worlds launch rviz config
   DESTINATION share/${PROJECT_NAME})
 
 ament_package()

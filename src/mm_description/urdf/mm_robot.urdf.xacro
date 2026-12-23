@@ -1,0 +1,128 @@
+<?xml version="1.0"?>
+<robot name="mm_robot"
+       xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- 1. 기존 차체 모델 불러오기 -->
+  <xacro:include
+    filename="$(find mm_description)/urdf/mm_base.urdf.xacro"/>
+
+  <!-- 2. 기존 DOFBOT 로봇팔 모델 불러오기 -->
+  <xacro:include
+    filename="$(find dofbot_description)/urdf/dofbot_links.xacro"/>
+
+  <xacro:include
+    filename="$(find dofbot_description)/urdf/dofbot_joints.xacro"/>
+
+  <!-- Gazebo RGB-D 카메라 센서 -->
+  <xacro:include
+    filename="$(find mm_description)/urdf/mm_camera.gazebo.xacro"/>
+
+  <!-- 3. 차체와 로봇팔 연결 -->
+  <joint name="arm_mount_joint" type="fixed">
+
+    <parent link="base_link"/>
+    <child link="arm_base_link"/>
+
+    <origin
+      xyz="0.100 0 0.010"
+      rpy="0 0 -1.5708"/>
+
+  </joint>
+  
+  <!-- DOFBOT gripper: Gazebo ros2_control -->
+  <xacro:unless value="$(arg fix_gripper)">
+    <ros2_control name="GazeboGripperSystem" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+
+
+      <joint name="joint1">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="joint2">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="joint3">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="joint4">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="joint5">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="gripper_joint">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+
+      <joint name="llink_joint1">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <joint name="llink_joint2">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">-1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <joint name="llink_joint3">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <joint name="rlink_joint2">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <joint name="rlink_joint3">
+        <param name="mimic">gripper_joint</param>
+        <param name="multiplier">-1</param>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </ros2_control>
+
+    <gazebo>
+      <plugin filename="libgz_ros2_control-system.so"
+              name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>$(find mm_description)/config/ros2_controllers.yaml</parameters>
+      </plugin>
+    </gazebo>
+  </xacro:unless>
+
+</robot>

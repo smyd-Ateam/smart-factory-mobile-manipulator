@@ -22,9 +22,15 @@
   <xacro:property name="lidar_radius" value="0.035"/>
   <xacro:property name="lidar_height" value="0.04"/>
   <xacro:property name="lidar_x" value="0.18"/>
+  <xacro:property name="lidar_y" value="0.0"/>
 
   <!-- base_link는 바퀴 축 높이(지면에서 wheel_radius)에 둔다 -->
   <xacro:property name="chassis_center_z" value="${ground_clearance + chassis_z/2 - wheel_radius}"/>
+  
+  <!-- 팔 장착용 포켓 깊이 (팔 장착 시 조정) -->
+  <xacro:property name="pocket_depth" value="0.025"/>
+  <xacro:property name="pocket_start_x" value="-0.11"/>
+  <xacro:property name="pocket_half_y" value="0.10"/>
 
   <!-- ===== 관성 매크로 ===== -->
   <xacro:macro name="box_inertia" params="m x y z">
@@ -52,20 +58,33 @@
     <origin xyz="0 0 ${wheel_radius}" rpy="0 0 0"/>
   </joint>
 
+
   <link name="base_link">
     <visual>
       <origin xyz="0 0 ${chassis_center_z}"/>
-      <geometry><box size="${chassis_x} ${chassis_y} ${chassis_z}"/></geometry>
-      <material name="grey"><color rgba="0.9 0.5 0.1 1"/></material>
+      <geometry>
+        <box size="${chassis_x} ${chassis_y} ${chassis_z}"/>
+      </geometry>
+      <material name="grey">
+        <color rgba="0.9 0.5 0.1 1"/>
+      </material>
     </visual>
+
     <collision>
       <origin xyz="0 0 ${chassis_center_z}"/>
-      <geometry><box size="${chassis_x} ${chassis_y} ${chassis_z}"/></geometry>
+      <geometry>
+        <box size="${chassis_x} ${chassis_y} ${chassis_z}"/>
+      </geometry>
     </collision>
+
     <inertial>
       <origin xyz="0 0 ${chassis_center_z}"/>
       <mass value="${chassis_mass}"/>
-      <xacro:box_inertia m="${chassis_mass}" x="${chassis_x}" y="${chassis_y}" z="${chassis_z}"/>
+      <xacro:box_inertia
+        m="${chassis_mass}"
+        x="${chassis_x}"
+        y="${chassis_y}"
+        z="${chassis_z}"/>
     </inertial>
   </link>
 
@@ -145,7 +164,7 @@
   <joint name="base_scan_joint" type="fixed">
     <parent link="base_link"/>
     <child link="base_scan"/>
-    <origin xyz="${lidar_x} 0 ${chassis_center_z + chassis_z/2 + lidar_height + 0.005}"/>
+    <origin xyz="${lidar_x} ${lidar_y} ${chassis_center_z + chassis_z/2 + lidar_height + 0.005}"/>
   </joint>
 
   <gazebo reference="base_scan">
