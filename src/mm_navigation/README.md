@@ -7,7 +7,7 @@
 레포 폴더에서
 
 ```bash
-colcon build --packages-select mm_description mm_navigation
+colcon build --packages-select dofbot_description mm_description mm_navigation
 source install/setup.bash
 ```
 
@@ -73,7 +73,7 @@ behavior_server는 velocity_smoother를 거치지 않고 `cmd_vel`로 바로 내
 | footprint | x -0.20 ~ +0.24 m, y ±0.24 m (`base_link` 기준) | 라이다 앞 끝 x +0.215 m, 바퀴 충돌 구 y ±0.225 m를 여유 있게 포함 (차체 0.38 × 0.28 m, 라이다 x 0.18 m 기준). 팔을 올리면 다시 조정 |
 | 최대 속도 | 직진 0.25 m/s, 회전 0.8 rad/s | 팀 합의값 |
 | 가감속 | 직진 ±1.0 m/s², 회전 ±2.0 rad/s² | `mm_description/urdf/mm_base.urdf.xacro`의 DiffDrive 플러그인 제한(`max_linear_acceleration` 등)에 맞춤. 플러그인 값 자체는 측정값이 아니라 임시값이므로, 바꾸면 여기도 같이 바꾼다 |
-| 도착 허용 오차 | xy 0.10 m (yaw는 기본값 0.25 rad) | 정렬(D) 시작 오차 범위 ±0.15 m, ±0.35 rad 안에 들어오도록 |
+| 도착 허용 오차 | xy 0.05 m, yaw 0.125 rad | 정렬(D) 시작 오차 범위 ±0.15 m, ±0.35 rad 안에 여유 있게 들어오도록 (정차 오차 실험 2026-11-17) |
 | 충돌 critic | `BaseObstacle` → `ObstacleFootprint` | `BaseObstacle`은 원형 로봇 기준이라 사각형 모서리를 고려하지 못함 |
 | AMCL 초기 위치 | `set_initial_pose: true`, (0, 0, 0) | 상태머신이 RViz 조작 없이 시작하도록 |
 | AMCL 라이다 범위 | 0.12 ~ 8 m | 라이다 사양 |

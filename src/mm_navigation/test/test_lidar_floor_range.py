@@ -3,8 +3,8 @@
 차동구동 차체는 바퀴(x=0)를 축으로 캐스터 간극만큼 앞으로 기운다: tilt = atan(간극 / 캐스터 x).
 라이다 빔은 그만큼 아래를 향해 바닥에 닿는다: 거리 = 기운 상태의 라이다 높이 / tan(tilt).
 치수는 mm_description xacro를 직접 펼쳐서 읽는다 (차체 치수가 바뀌면 이 테스트가 다시 확인).
-2026-11-17 Gazebo 측정(chassis_z 0.10, caster_gap 0.002): pitch 0.01335 rad, 라이다 base_footprint 기준
-(0.130, 0.165) m → 계산값(0.01333 rad, 바닥 12.2 m)과 일치.
+2026-12-23 Gazebo 측정(팔 통합 모델, chassis_z 0.06, caster_gap 0.002): pitch 0.01335 rad → 계산값 0.01333 rad와 일치.
+기운 상태 높이 0.1226 m는 직접 잰 값이 아니라, 이 pitch와 TF의 라이다 위치(base_footprint 기준 (0.180, 0.125) m)로 계산한 값.
 """
 
 import math
@@ -51,7 +51,7 @@ def max_laser_range(path=SLAM_PARAMS):
 def test_current_dimensions_match_gazebo_measurement():
     tilt, height, _ = floor_hit_distance()
     assert abs(tilt - 0.01335) < 0.0005
-    assert abs(height - 0.1632) < 0.002
+    assert abs(height - 0.1226) < 0.002
 
 
 def test_max_laser_range_stays_short_of_floor_hit():
