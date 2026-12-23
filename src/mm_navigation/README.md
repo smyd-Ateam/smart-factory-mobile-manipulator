@@ -70,7 +70,7 @@ behavior_server는 velocity_smoother를 거치지 않고 `cmd_vel`로 바로 내
 
 | 항목 | 값 | 이유 |
 |---|---|---|
-| footprint | 0.40 × 0.40 m | 바퀴 포함 폭 약 0.39 m. 팔을 올리면 다시 조정 |
+| footprint | x -0.20 ~ +0.24 m, y ±0.24 m (`base_link` 기준) | 라이다 앞 끝 x +0.215 m, 바퀴 충돌 구 y ±0.225 m를 여유 있게 포함 (차체 0.38 × 0.28 m, 라이다 x 0.18 m 기준). 팔을 올리면 다시 조정 |
 | 최대 속도 | 직진 0.25 m/s, 회전 0.8 rad/s | 팀 합의값 |
 | 가감속 | 직진 ±1.0 m/s², 회전 ±2.0 rad/s² | `mm_description/urdf/mm_base.urdf.xacro`의 DiffDrive 플러그인 제한(`max_linear_acceleration` 등)에 맞춤. 플러그인 값 자체는 측정값이 아니라 임시값이므로, 바꾸면 여기도 같이 바꾼다 |
 | 도착 허용 오차 | xy 0.10 m (yaw는 기본값 0.25 rad) | 정렬(D) 시작 오차 범위 ±0.15 m, ±0.35 rad 안에 들어오도록 |
@@ -81,7 +81,7 @@ behavior_server는 velocity_smoother를 거치지 않고 `cmd_vel`로 바로 내
 ## 주의사항
 
 - 가감속(직진 ±1.0 m/s², 회전 ±2.0 rad/s²)은 DiffDrive 플러그인 제한에 맞춘 값이고, 플러그인 값 자체가 측정값이 아니라 임시값이다.
-- 라이다 높이가 지면에서 약 16.5 cm라서 `block`(4 cm) 같이 낮은 물체는 `/scan`과 costmap에 잡히지 않는다. Nav2는 이런 물체를 장애물로 피하지 않으므로, 물체를 밟지 않도록 목표 지점을 물체에서 떨어뜨려 정해야 한다.
+- 라이다 높이(`base_scan`)가 지면에서 약 12.5 cm라서 `block`(4 cm) 같이 낮은 물체는 `/scan`과 costmap에 잡히지 않는다. Nav2는 이런 물체를 장애물로 피하지 않으므로, 물체를 밟지 않도록 목표 지점을 물체에서 떨어뜨려 정해야 한다.
 - 목표 근처 맴돌기: 다가오는 방향과 목표 yaw가 크게 다르면(약 180°) 도착 후 제자리 회전 중 맴돌 수 있다. DWB와 goal checker가 서로 다른 시각의 `map→odom`을 쓰고 1 Hz 재계획마다 둘 다 초기화되기 때문 (Humble 1.1.20 소스로 확인, 2026-11-13). 재계획을 거리 기준으로 바꾸면 두 판정이 더 벌어져 멈춰 버려서 설정은 그대로 두고, 목표 yaw를 다가오는 방향에 가깝게 정한다 (`docs/interfaces.md` 6장). 회귀 테스트: `MM_SIM_TEST=1 PYTHONNOUSERSITE=1 colcon test --packages-select mm_navigation` (`test/sim/test_spin_at_goal.py`, 지금은 맴돌면 실패함)
 - 가짜 성공: controller_server가 볼 때 `map→odom`이 오래돼 목표 변환이 실패하면, 변환 실패가 무시되어 목표가 기본값 (0, 0, yaw 0)으로 판정된다. 차체가 odom 원점 근처(허용 오차 안)에 있으면 안 움직여도 성공으로 끝난다. 로그에는 `Transform data too old ... map to odom` 바로 뒤에 `Reached the goal!`이 나온다. Nav2 1.1.20 소스와 AMCL TF 발행을 일부러 끈 실험으로 확인했다. 도착 여부는 성공 응답만 믿지 말고 위치로도 확인한다.
 - 위 문제의 계기인 TF 멈춤은 원인 미확인이다 (조사 중단, 2026-11-14). 확인한 것:
