@@ -46,6 +46,16 @@ ros2 launch mm_description sim.launch.py \
   rviz:=false
 ```
 
+Mac UTM VM에서는 RViz만 GPU로 그려 함께 실행한다.
+
+```bash
+ros2 launch mm_description sim.launch.py \
+  software_gl:=true \
+  render_engine:=ogre2 \
+  headless:=true \
+  rviz_gpu:=true
+```
+
 실행 시 다음 기능이 활성화된다.
 
 - 차체 및 DOFBOT 로봇팔 통합 모델
@@ -108,11 +118,12 @@ ros2 topic echo /joint_states --once
 
 | 옵션 | 기본값 | 설명 |
 | --- | --- | --- |
-| `software_gl` | `false` | CPU 렌더링 사용 여부. WSL2에서는 `true` 사용 |
+| `world` | `test_room.sdf` | `worlds/` 안의 월드 파일 이름 |
+| `software_gl` | `false` | CPU 렌더링 사용 여부. WSL2, Mac UTM VM에서는 `true` 사용 |
 | `headless` | `false` | `true`이면 Gazebo GUI 없이 서버만 실행 |
-| `render_engine` | `ogre` | 렌더링 엔진 선택 (`ogre`, `ogre2`) |
+| `render_engine` | `ogre` | 렌더링 엔진 선택 (`ogre`, `ogre2`). RGB-D 카메라를 쓰려면 `ogre2` 필요 (`ogre`는 컬러가 회색, 깊이가 inf) |
 | `rviz` | `true` | RViz 동시 실행 여부 |
-| `rviz_gpu` | `false` | `true`이면 RViz만 GPU 렌더링 사용 |
+| `rviz_gpu` | `false` | `true`이면 RViz만 GPU 렌더링 사용 (Mac UTM VM용). WSL2에서 RViz가 꺼지면 `false` 유지 |
 | `rviz_config` | `rviz/base.rviz` | RViz 설정 파일 경로 |
 
 ## 로봇팔 제어
@@ -302,6 +313,10 @@ LiDAR 높이는 기존 Xacro 계산식을 유지하며, LiDAR 원통 아랫면�
 
 LiDAR 전방 끝은 X=0.215 m로 차체 전면보다 25 mm 돌출된다.
 
+캐스터는 바닥에서 2 mm 띄웠다 (`caster_gap` 0.002). 앞 캐스터가 닿을 때까지 차체가 앞으로 약 0.013 rad 기울고, 이때 LiDAR 빔은 전방 약 9.2 m에서 바닥에 닿는다 (계산값). 치수를 바꾸면 `mm_navigation/config/slam_params.yaml`의 `max_laser_range`도 확인한다.
+
+회전 오도메트리 오차 13%의 원인은 캐스터 간극이 아니라 바퀴 충돌 모양이었다 (원통 → 구로 수정. 2026-11-17, 예전 차체 0.40 × 0.30 × 0.10 m 기준 조사).
+
 ### 로봇팔 장착 위치
 
 ```text
@@ -388,6 +403,8 @@ ros2 bag record \
 ## 주의사항
 
 - Gazebo 서버가 중복 실행되면 관절 제어 및 카메라 출력에 문제가 발생할 수 있다. 기존 시뮬레이션을 종료한 후 재실행한다.
+- `/scan` 값이 전부 0.12 m이면 렌더링 문제이므로 `software_gl:=true`로 실행한다 (정상이면 원점에서 벽까지 약 3 m).
+- Mac UTM VM에서 `ogre2`를 쓰면 차체 yaw가 0°, ±90°, 180°에서 약 11° 넘게 벗어날 때 카메라 영상이 회색이 된다 (`docs/interfaces.md` 5.5).
 - WSL 환경에서 `render_engine:=ogre2` 적용 후 RGB-D 컬러 영상 정상 출력을 확인했다.
 - RGB 영상의 초록색 영역에서 Depth 약 0.603m를 확인했다. 정밀 거리 오차 및 프레임 동기화는 추가 검증이 필요하다.
 - Image 및 CameraInfo의 frame_id는 `camera_optical_frame`으로 설정했으나, 실제 영상과 TF의 투영 정합은 추가 검증이 필요하다.
