@@ -219,7 +219,7 @@ def main(args=None):
             super().__init__("yolo_detector")
             p = self.declare_parameter
             self.model_path = os.path.expanduser(
-                p("model", os.path.expanduser("~/yolo_models/synth_v1_640.pt")).value)
+                p("model", os.path.expanduser("~/yolo_models/synth_v7_640_openvino_model")).value)
             self.imgsz = int(p("imgsz", 640).value)
             self.conf = float(p("conf", 0.5).value)
             self.device = str(p("device", "cpu").value)
@@ -227,7 +227,7 @@ def main(args=None):
             self.pub_image = bool(p("publish_image", True).value)
             self.save_dir = os.path.expanduser(str(p("save_dir", "").value))
             self.save_every = max(1, int(p("save_every", 10).value))
-            ov_precision = str(p("ov_precision", "").value)   # OpenVINO 모델일 때만: "", f32, f16, bf16
+            ov_precision = str(p("ov_precision", "f32").value)   # OpenVINO 모델일 때만: f32(팀 기본, interfaces 3.3), f16, bf16, ""=장치 기본
             ov_config = str(p("ov_config", "").value)         # 추가 설정 "KEY=VAL,KEY2=VAL2"
             # 이미지 구독 QoS. ros_gz_bridge는 RELIABLE로 발행하므로 둘 다 연결된다.
             #   best_effort: 기존과 같음 (qos_profile_sensor_data와 동일: BEST_EFFORT, KEEP_LAST 5)
@@ -248,7 +248,7 @@ def main(args=None):
                     import openvino as ov
                     apply_openvino_config(ov.Core, cfg)
                     self.get_logger().info("OpenVINO 설정: %s" % cfg)
-            elif ov_precision or ov_config:
+            elif ov_config or ov_precision not in ("", "f32"):
                 self.get_logger().warn("ov_precision/ov_config는 OpenVINO 모델(_openvino_model 폴더)일 때만 적용됩니다")
             self.model = YOLO(self.model_path)
             self.names = self.model.names
