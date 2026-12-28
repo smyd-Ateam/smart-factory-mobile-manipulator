@@ -4,7 +4,7 @@
 > 코드와 이 문서가 다르면 이 문서를 먼저 고치고(PR + 리뷰) 코드를 맞춘다.
 
 - 담당: A (공통 인터페이스 · 내비게이션 · 상태머신)
-- 상태: 초안 (v0.39)
+- 상태: 초안 (v0.40)
 - `TBD` = 아직 미정. 남은 항목은 6장 체크리스트 참고.
 - 본 프로젝트는 시뮬레이션(소프트웨어)만 다룬다.
 
@@ -431,7 +431,7 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
 - `OBJECT_NOT_FOUND` 판정 기준 (C 제안): score 0.5 이상인 목표 클래스 검출이 연속 N프레임(예: 10프레임) 동안 없으면 발생. 수치는 첫 모델 학습 후 조정
   - 정렬 완료 판정(CHECKING) 중에는 별도 시간 기준을 쓴다 — 멈춘 뒤 최대 3 s, 움직이는 중엔 1 s 끊기면 `OBJECT_NOT_FOUND` (D 확정, 4.1)
 - B는 `IK_FAILED`, `GRASP_MISS`, `GRASP_SLIP`을 사용한다 (`GRASP_FAILED`는 따로 만들지 않음, B 확인)
-- 세부 원인(detail): A는 같은 코드 안에서도 원인을 나눠 결과 기록(5.5)에 남긴다. `NAV_NOT_READY`: `lifecycle_inactive`, `cmd_vel_conflict` 등 / `NAV_FAILED`: `rejected`, `aborted`, `timeout`, `arrival_check`, `tf_stale` / `UNKNOWN`: `clock_stopped` / `OBJECT_NOT_FOUND`: `target_pose_stale` (정렬 뒤 1.0 s 안에 쓸 `target_pose`가 없음, 3.3 미검출 규칙)
+- 세부 원인(detail): A는 같은 코드 안에서도 원인을 나눠 결과 기록(5.5)에 남긴다. `NAV_NOT_READY`: `lifecycle_inactive`, `cmd_vel_conflict` 등 / `NAV_FAILED`: `rejected`, `aborted`, `timeout`, `arrival_check`, `tf_stale`, `object_too_close`, `overshoot` (뒤의 둘은 5.5, v0.40, 구현 전) / `UNKNOWN`: `clock_stopped` / `OBJECT_NOT_FOUND`: `target_pose_stale` (정렬 뒤 1.0 s 안에 쓸 `target_pose`가 없음, 3.3 미검출 규칙)
 - 관측 자세 전환 실패는 새 코드를 만들지 않고 `UNKNOWN`과 실패 단계 `OBSERVE_POSE`로 기록한다. 세부 원인: `rejected`, `aborted`, `timeout` (A, v0.37, 구현 완료(feat/integration))
 - `NAV_NOT_READY` 세부 원인 추가: `align_server_unavailable`, `observe_pose_server_unavailable` (5.5, 구현 완료(feat/integration))
 - 상태머신이 `Align` 결과를 `timeout_sec` + 여유 안에 못 받으면 취소하고 `ALIGN_TIMEOUT`으로 기록한다 (D 확인, 4.1). `Grasp` 제한 시간은 임시 60 s (B 확인), 넘었을 때 쓸 코드는 미정
@@ -462,6 +462,9 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
   - 상태머신 말고 다른 `/cmd_vel` 발행자가 없음. 있으면 `NAV_NOT_READY` (`cmd_vel_conflict`). 이전 실행의 노드나 teleop이 남아 있으면 `/cmd_vel` 0이 섞여 차체가 제대로 못 움직인다 (2026-11-09 확인: 남은 노드 수에 비례해 느려지고 Failed to make progress 발생). Gazebo bridge는 `/cmd_vel`을 구독만 해서 걸리지 않는다
   - 노드 시작 후 1 s 동안은 판정하지 않는다 (다른 노드를 발견하기 전에 시작하는 것을 막기 위함)
   - 근거: AMCL 활성화 단계에서 멈춰 Nav2가 켜지지 않은 적이 있다 (`mm_navigation` README)
+- 주행 중 확인 (A, v0.40, 구현 전, 임시값): 아래에 걸리면 바로 멈추고 이동 목표를 취소한 뒤 `NAV_FAILED`로 끝낸다.
+  - `object_too_close` (object 모드만): 물체까지 거리가 min(0.38 m, 이번 주행에서 가장 멀었던 거리 − 0.03 m)보다 작음
+  - `overshoot`: 목표 0.15 m 안에 들어온 뒤 목표에서 0.30 m 넘게 멀어짐
 - 도착 확인: Nav2가 SUCCEEDED를 돌려줘도, 0.5 s 뒤 `map → base_link`를 목표와 비교한다. 위치 0.15 m, yaw 0.35 rad를 넘으면 `NAV_FAILED` (`arrival_check`).
   - 근거: `map → odom` 변환이 실패하면 Nav2가 차체를 움직이지 않고 성공을 돌려주는 경우가 있다 (`mm_navigation` README "가짜 성공")
   - 기준값은 D의 정렬 시작 범위와 같은 값으로 잡았다
@@ -696,3 +699,4 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
 | 2026-12-29 | v0.37 | 상태머신 관측 자세 연결 · 2단계 정렬 설계 반영(구현 전): `OBSERVE_POSE` 단계와 QoS depth 21(3장), `expected_position` 채우는 규칙(4.1), 작업 흐름과 `align_only`(5.0), `standoff_list` 용도와 임시값(5.2), `TF_ERROR`와 세부 원인(5.3), 이동 목표 거리 0.47 m · 시작 확인 · 자세 전환 시간 제한 · TF 멈춤(5.5), far는 near 경유와 시뮬 확인 결과(5.6) | A |
 | 2026-12-29 | v0.38 | v0.37 상태머신 항목의 "구현 전" 표시를 구현 완료(feat/integration 로컬, push 전)로 변경(3장, 4.1, 5.0, 5.3, 5.5, 5.6). 단위 테스트 467개 · mock 시나리오 30개 통과, 시뮬 `align_only` 4/4 성공(block까지 실제 거리 0.358~0.360 m). 파지는 mock으로만 확인 | A |
 | 2026-12-29 | v0.39 | `feat/integration` push(b113abc)에 맞춰 구현 완료 표시에서 "로컬, push 전" 제거(3장, 4.1, 5.0, 5.3, 5.5, 5.6). 내용 변경 없음 | A |
+| 2026-12-29 | v0.40 | 주행 중 확인 추가(5.5, 구현 전)와 `NAV_FAILED` 세부 원인 `object_too_close`, `overshoot`(5.3) | A |
