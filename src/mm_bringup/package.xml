@@ -15,6 +15,7 @@
   <exec_depend>visual_servoing</exec_depend>
   <exec_depend>mm_grasp</exec_depend>
   <exec_depend>project_interfaces</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
