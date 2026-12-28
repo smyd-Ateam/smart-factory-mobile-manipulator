@@ -369,3 +369,21 @@ float64 expected_radius_m                      # 예상 위치에서 이 반경 
 - 성공이라 보고했는데 실제로 범위 밖인 경우는 모든 조건에서 0회.
 - 보정을 켜면 정지 범위(허용 오차 × `stop_ratio` 0.5 = 10 mm) 가장자리에서 멈춰 최종 거리 오차 평균이 약 10 mm다 (허용 20 mm 안). `stop_ratio:=0.25`로 하면 평균 약 6 mm로 줄고 시간이 약 1 s 늘어난다. 기본값은 바꾸지 않았다.
 - 1 Hz에서 남은 실패 3회는 정렬 중 1 s 넘게 새 측정이 없어서 난 `OBJECT_NOT_FOUND`다. 이 주기에서는 반복 보정(2.4)이 맞다.
+
+## 11. 이 PC의 YOLO 추론 속도 (2026-12-28, PR #1 원준님 요청)
+
+feat/yolo `src/mm_perception/tools/bench_openvino.py`로 7차 OpenVINO 모델(f32)만 돌려 쟀다 (ROS, Gazebo 없음). Core Ultra 5 125H, WSL, 충전기 연결, Windows 전원 구성표 '균형 조정'.
+
+| 설정 | 1회차 중앙값 | 2회차 중앙값 (60회) |
+|---|---|---|
+| 기본 (LATENCY) | 205 ms | 554 ms |
+| `INFERENCE_NUM_THREADS=4` | 637 ms | 578 ms |
+| `INFERENCE_NUM_THREADS=8` | 528 ms | 220 ms |
+| `SCHEDULING_CORE_TYPE=PCORE_ONLY,INFERENCE_NUM_THREADS=4` | 181 ms | 569 ms |
+
+- 같은 설정이 회차마다 2~3배 달라서 어느 설정이 빠른지 정할 수 없다. 원준님 PC(i5-1240P, 41 ms)보다 4~10배 느리다.
+- 측정 때 Windows 쪽 CPU 사용률이 아무것도 안 돌릴 때도 약 50 %였다 (explorer.exe 약 2코어, Defender 갱신). 이 부하를 없애고 전원 모드 '최고 성능'에서 다시 재야 설정 비교가 의미 있다.
+- Gazebo와 같이 돌리는 `LP_NUM_THREADS=4` 시험은 위 부하 때문에 아직 안 했다.
+- 정렬은 시뮬레이션 시간을 쓰므로 이 PC에서는 지금처럼 `rtf`를 낮춰 시험한다 (5.4).
+
+원준님 측정(PR #1, 12/27)에서 YOLO 사진 구독을 reliable로 바꾸면 Gazebo RTF가 0.90에서 0.53으로 떨어졌다. `align_node`의 깊이 구독도 RELIABLE이라(README, BEST_EFFORT에서는 40~60 %만 도착) 같은 부담이 있을 수 있다. 통합 실행에서 RTF와 깊이 도착률을 같이 기록해 확인한다.
