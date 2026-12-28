@@ -347,17 +347,6 @@ RPY (rad): (0, 0, -1.5708)
 
 기본 월드는 `worlds/test_room.sdf`를 사용한다.
 
-현재 카메라 관측 시험용 정육면체가 배치되어 있다.
-
-| 항목 | 설정 |
-| --- | --- |
-| 모델명 | `grasp_cube_3cm` |
-| 크기 | 0.03 × 0.03 × 0.03 m |
-| 중심 위치 (World) | (0.8, 0, 0.015) m |
-| Static | true |
-
-RGB-D 카메라 영상에서 초록색 정육면체를 검출하고 해당 영역의 Depth 약 0.603m를 확인했다.
-
 ### YOLO 부품 모델 활용
 
 YOLO 학습용 부품 모델은 `feat/yolo` 브랜치의 다음 경로에 있다.
@@ -406,10 +395,9 @@ ros2 bag record \
 - `/scan` 값이 전부 0.12 m이면 렌더링 문제이므로 `software_gl:=true`로 실행한다 (정상이면 원점에서 벽까지 약 3 m).
 - Mac UTM VM에서 `ogre2`를 쓰면 차체 yaw가 0°, ±90°, 180°에서 약 11° 넘게 벗어날 때 카메라 영상이 회색이 된다 (`docs/interfaces.md` 5.5).
 - WSL 환경에서 `render_engine:=ogre2` 적용 후 RGB-D 컬러 영상 정상 출력을 확인했다.
-- RGB 영상의 초록색 영역에서 Depth 약 0.603m를 확인했다. 정밀 거리 오차 및 프레임 동기화는 추가 검증이 필요하다.
+- RGB-D 카메라의 정밀 거리 오차 및 프레임 동기화는 추가 검증이 필요하다.
 - Image 및 CameraInfo의 frame_id는 `camera_optical_frame`으로 설정했으나, 실제 영상과 TF의 투영 정합은 추가 검증이 필요하다.
 - 현재 그리퍼는 관측 시험을 위해 고정되어 있다.
-- 현재 테스트용 정육면체는 static 모델이므로 실제 파지 물리 시험에는 동적 물체 모델이 필요하다.
 - LiDAR 전방 끝은 X=0.215 m이며, 바퀴 collision 외곽은 Y=±0.225 m이다. Nav2 footprint 설정 시 해당 범위를 고려해야 한다.
 - `mm_robot.urdf.xacro`는 `dofbot_description`에 의존한다. Navigation 브랜치와 통합 시 패키지 의존성 및 launch 파일 변경사항을 함께 검토해야 한다.
 
