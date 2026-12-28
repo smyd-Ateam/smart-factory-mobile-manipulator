@@ -4,7 +4,7 @@
 > 코드와 이 문서가 다르면 이 문서를 먼저 고치고(PR + 리뷰) 코드를 맞춘다.
 
 - 담당: A (공통 인터페이스 · 내비게이션 · 상태머신)
-- 상태: 초안 (v0.37)
+- 상태: 초안 (v0.38)
 - `TBD` = 아직 미정. 남은 항목은 6장 체크리스트 참고.
 - 본 프로젝트는 시뮬레이션(소프트웨어)만 다룬다.
 
@@ -206,7 +206,7 @@ map
 | `/joint_states` | `sensor_msgs/msg/JointState` | Gazebo → `ros_gz_bridge` | B, D | — | `feat/grasp` 기준. 중복 발행 방지를 위해 `joint_state_broadcaster`는 별도로 활성화하지 않음 |
 | `/servoing/cmd_vel` | `geometry_msgs/msg/Twist` | D | 상태머신 | — | 베이스 미세 정렬용 차체 속도 명령 (팔은 고정) |
 | `/perception/target_class` | `std_msgs/msg/String` | 상태머신(A) | C | — | 이번에 잡을 물체 클래스 이름. QoS `transient_local` (나중에 켜진 노드도 마지막 값 수신) |
-| `/task_manager/state` | `std_msgs/msg/String` | 상태머신(A) | 누구나 (모니터링 · 시험) | — | 현재 단계 이름 (`IDLE`, `WAIT_READY`, `OBSERVE_POSE`, `NAVIGATE`, `VERIFY_ARRIVAL`, `ALIGN`, `GRASP`, `CANCELING`, `SUCCEEDED`, `FAILED`). 단계가 바뀔 때 발행, QoS `transient_local`. QoS depth 21 (재정렬 최대 + 취소 경로의 최대 16개 + 여유 5, 구독 측도 21 이상 권장. v0.36까지는 17). `OBSERVE_POSE`는 관측 자세 전환 중(5.6)이고, 자세를 연달아 바꿔도 한 번만 발행한다. `OBSERVE_POSE`와 depth 21은 구현 전, 나머지는 구현 완료 (A) |
+| `/task_manager/state` | `std_msgs/msg/String` | 상태머신(A) | 누구나 (모니터링 · 시험) | — | 현재 단계 이름 (`IDLE`, `WAIT_READY`, `OBSERVE_POSE`, `NAVIGATE`, `VERIFY_ARRIVAL`, `ALIGN`, `GRASP`, `CANCELING`, `SUCCEEDED`, `FAILED`). 단계가 바뀔 때 발행, QoS `transient_local`. QoS depth 21 (재정렬 최대 + 취소 경로의 최대 16개 + 여유 5, 구독 측도 21 이상 권장. v0.36까지는 17). `OBSERVE_POSE`는 관측 자세 전환 중(5.6)이고, 자세를 연달아 바꿔도 한 번만 발행한다. `OBSERVE_POSE`와 depth 21은 구현 완료(feat/integration 로컬, push 전), 나머지는 구현 완료 (A) |
 
 ### 3.1 Nav2 속도 명령 흐름 (Humble `nav2_bringup` 확인)
 
@@ -302,7 +302,7 @@ float64 bearing_error_rad
 
   - 하위 호환: `expected_position.header.frame_id`가 비어 있으면 지금과 똑같이 동작한다. 기존 호출부는 고칠 필요 없음 (D).
   - 동작: 예상 위치가 주어지면 첫 프레임에서 그 위치와 가장 가까운 검출을 고르고, 그 뒤로는 기존 추적 방식을 그대로 쓴다 (D). 상태머신은 Nav2 목표를 정할 때 쓴 물체 위치를 그대로 넘긴다.
-  - 상태머신이 채우는 값 (A, v0.37, 구현 전): object 모드에서는 1차 · 2차 정렬과 재정렬 모두 `frame_id` = `map`, 위치 = 미션의 `object.x`, `object.y` (z = 0), `expected_radius_m` = 0.08로 보낸다. goal 모드는 물체 위치를 모르므로 비워 둔다.
+  - 상태머신이 채우는 값 (A, v0.37, 구현 완료(feat/integration 로컬, push 전)): object 모드에서는 1차 · 2차 정렬과 재정렬 모두 `frame_id` = `map`, 위치 = 미션의 `object.x`, `object.y` (z = 0), `expected_radius_m` = 0.08로 보낸다. goal 모드는 물체 위치를 모르므로 비워 둔다.
   - 좌표계 비교 방식 (D 확정, 2026-11-24): TF로 같은 좌표계로 변환해서 비교한다. 정렬 시작 시점에 `expected_position`을 TF(map → base_link)로 변환해 `base_link` 기준 위치로 저장하고, 이후 각 검출 결과(깊이값으로 구한 `base_link` 기준 위치)와 비교한다. map 기준으로 비교하는 것과 결과는 동일하고 AMCL 오차도 어느 쪽이든 동일하게 반영된다. TF 변환에 실패하면 `OBJECT_NOT_FOUND`가 아니라 별도 TF 오류로 처리한다.
   - 클래스 필터와의 관계 (D 확정, 2026-11-24): AND 조건. `target_class`와 일치하는 검출 중 반경 안에 들어오는 것만 후보로 쓴다.
   - 반경 안에 검출이 하나도 없을 때 → 반경 밖의 가장 가까운 검출로 진행하지 않고 `OBJECT_NOT_FOUND`로 실패 처리한다. 같은 클래스의 다른 물체를 잘못 집는 것보다 실패 후 재시도하는 쪽이 안전하기 때문 (C 제안, A 동의, PR #1 2026-11-23).
@@ -387,7 +387,7 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
 | 관측 자세 전환 (`OBSERVE_POSE`) | 속도 0 |
 | 그 외 (IK 확인, 파지, 대기 등) | 속도 0 |
 
-- 실행 범위 (A, v0.37): `nav_only: true`면 도착 확인까지만 하고 팔을 움직이지 않는다. `align_only: true`면 2차 정렬까지 하고 `SUCCEEDED`로 끝내며, 팔은 pre_grasp 자세로 남는다. 둘 다 true면 시작할 때 오류로 처리한다. `align_only`와 위 관측 자세 · 2단계 정렬 흐름은 구현 전.
+- 실행 범위 (A, v0.37): `nav_only: true`면 도착 확인까지만 하고 팔을 움직이지 않는다. `align_only: true`면 2차 정렬까지 하고 `SUCCEEDED`로 끝내며, 팔은 pre_grasp 자세로 남는다. 둘 다 true면 시작할 때 오류로 처리한다. `align_only`와 위 관측 자세 · 2단계 정렬 흐름은 구현 완료(feat/integration 로컬, push 전).
 - twist_mux 같은 별도 패키지는 쓰지 않고 상태머신 노드 안에서 직접 선택한다.
 - 발행 규칙 (A, 2026-11-09, `mm_task_manager`): `/cmd_vel`을 10 Hz로 계속 발행하고, 실행 중에는 속도 0도 계속 발행한다. 선택한 입력이 0.5 s 넘게 안 오면 0을 보낸다. 단계가 바뀌기 전에 받은 명령은 전달하지 않는다.
 - 근거: Ignition DiffDrive는 마지막 `/cmd_vel`을 계속 유지한다 (0.1 m/s를 한 번만 보냈을 때 5.7 s 동안 유지, 2026-11-09 측정). 그래서 0을 한 번만 보내면 안 된다. 이 규칙 덕분에 Nav2가 취소에 응답하지 않아도 상태머신이 0을 보내서 차체가 멈춘다.
@@ -432,8 +432,8 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
   - 정렬 완료 판정(CHECKING) 중에는 별도 시간 기준을 쓴다 — 멈춘 뒤 최대 3 s, 움직이는 중엔 1 s 끊기면 `OBJECT_NOT_FOUND` (D 확정, 4.1)
 - B는 `IK_FAILED`, `GRASP_MISS`, `GRASP_SLIP`을 사용한다 (`GRASP_FAILED`는 따로 만들지 않음, B 확인)
 - 세부 원인(detail): A는 같은 코드 안에서도 원인을 나눠 결과 기록(5.5)에 남긴다. `NAV_NOT_READY`: `lifecycle_inactive`, `cmd_vel_conflict` 등 / `NAV_FAILED`: `rejected`, `aborted`, `timeout`, `arrival_check`, `tf_stale` / `UNKNOWN`: `clock_stopped` / `OBJECT_NOT_FOUND`: `target_pose_stale` (정렬 뒤 1.0 s 안에 쓸 `target_pose`가 없음, 3.3 미검출 규칙)
-- 관측 자세 전환 실패는 새 코드를 만들지 않고 `UNKNOWN`과 실패 단계 `OBSERVE_POSE`로 기록한다. 세부 원인: `rejected`, `aborted`, `timeout` (A, v0.37, 구현 전)
-- `NAV_NOT_READY` 세부 원인 추가: `align_server_unavailable`, `observe_pose_server_unavailable` (5.5, 구현 전)
+- 관측 자세 전환 실패는 새 코드를 만들지 않고 `UNKNOWN`과 실패 단계 `OBSERVE_POSE`로 기록한다. 세부 원인: `rejected`, `aborted`, `timeout` (A, v0.37, 구현 완료(feat/integration 로컬, push 전))
+- `NAV_NOT_READY` 세부 원인 추가: `align_server_unavailable`, `observe_pose_server_unavailable` (5.5, 구현 완료(feat/integration 로컬, push 전))
 - 상태머신이 `Align` 결과를 `timeout_sec` + 여유 안에 못 받으면 취소하고 `ALIGN_TIMEOUT`으로 기록한다 (D 확인, 4.1). `Grasp` 제한 시간은 임시 60 s (B 확인), 넘었을 때 쓸 코드는 미정
 
 ### 5.4 파지 대상 물체 (2026-11-03 회의)
@@ -458,7 +458,7 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
   - `/lifecycle_manager_localization/is_active`, `/lifecycle_manager_navigation/is_active` (`std_srvs/srv/Trigger`)가 true
   - `map → odom` TF가 신선함 (아래 기준)
   - `/navigate_to_pose` 액션 서버가 있음
-  - `nav_only`가 아니면 `/servoing/align`, `/arm/observe_pose` 액션 서버도 있음 (v0.37, 구현 전)
+  - `nav_only`가 아니면 `/servoing/align`, `/arm/observe_pose` 액션 서버도 있음 (v0.37, 구현 완료(feat/integration 로컬, push 전))
   - 상태머신 말고 다른 `/cmd_vel` 발행자가 없음. 있으면 `NAV_NOT_READY` (`cmd_vel_conflict`). 이전 실행의 노드나 teleop이 남아 있으면 `/cmd_vel` 0이 섞여 차체가 제대로 못 움직인다 (2026-11-09 확인: 남은 노드 수에 비례해 느려지고 Failed to make progress 발생). Gazebo bridge는 `/cmd_vel`을 구독만 해서 걸리지 않는다
   - 노드 시작 후 1 s 동안은 판정하지 않는다 (다른 노드를 발견하기 전에 시작하는 것을 막기 위함)
   - 근거: AMCL 활성화 단계에서 멈춰 Nav2가 켜지지 않은 적이 있다 (`mm_navigation` README)
@@ -470,7 +470,7 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
 - 도착 오차 측정 (2026-11-09, 남은 노드 없는 정상 주행 11회): 상태머신 기준 0.08~0.11 m (Nav2 `xy_goal_tolerance` 0.10), Gazebo 실제 위치 기준 0.02~0.126 m (AMCL 오차 0.02~0.12 m가 대부분), yaw 약 0.21~0.26 rad (Nav2 yaw 허용치 0.25 근처). Nav2 허용 오차를 줄여도 AMCL 오차는 남아서 효과가 작으므로 Nav2 설정은 그대로 둔다. D가 모의 모델로 도착 위치 오차 0.13 m 안에서 400번씩 돌려본 결과 정렬 제어는 모두 수렴했고, 문제는 시작할 때 물체가 화면에 보이는지였다 (아래 이동 목표 거리). yaw는 정렬 시작 범위(0.35 rad) 안이라 여유 있음
 - 도착 오차 재측정 (A, 2026-11-23, 현재 Nav2 설정 `xy_goal_tolerance` 0.05 · `yaw_goal_tolerance` 0.125 기준, 2026-11-17 변경 반영, standalone Nav2, 목표 (1.0, −1.0, −1.57) 반복): 총 24회(초기 9회 성공 + 후속 10회 + 6회차 실패 재현 시도 5회, 이번엔 전부 도착 성공) 측정. AMCL 추정 위치와 Gazebo 실제 위치 차이(같은 순간 기준, "AMCL 오차")는 0.005~0.0796 m, 평균 약 0.04 m로 2026-11-09 측정(허용 오차가 더 넓던 시절)보다 전반적으로 작아졌으나 없어지진 않았다. 반경별 초과 비율: 0.06 m 기준 4/24(약 17%), 0.07 m 기준 1/24(약 4%), 0.08 m 기준 0/24(최댓값 0.0796 m, 여유 약 0.4 mm). 이 결과를 4.1 `expected_radius_m` 확정(0.08 m)의 근거로 쓴다. 참고: 초기 측정 중 1회(6회차) 있었던 Nav2 ABORTED 실패(45 s, recovery 22회)는 같은 목표로 5회 재현했을 때 전부 성공해 일회성으로 보이나, 표본이 적어 완전히 배제하지는 못한다 (급하지 않음, 추적만)
 - 이동 목표 거리 (A, v0.37, 2026-12-29): Nav2 목표는 물체에서 **0.47 m** = near 1차 정렬 거리 0.40 m(5.6) + 여유 0.07 m. 기본 미션(물체 (1.40, 0))의 이동 목표는 (0.93, 0, 0)이다.
-  - 지금 코드도 0.47 m지만 계산식은 0.32 + 0.15다. near 0.40 + 여유 0.07로 바꾸는 것은 구현 전.
+  - 코드 계산식도 near 0.40 + 여유 0.07이다. 구현 완료(feat/integration 로컬, push 전). v0.36까지는 0.32 + 0.15로 같은 0.47 m였다.
   - D는 0.50 m(여유 0.10 m)를 제안했다 (2026-11-21, PR #1 id 7066535320, 근거는 near 화면 가시 범위 약 0.30~0.59 m). 시뮬에서 도착 위치가 목표보다 앞쪽으로 치우쳐 0.47 m로 줄였다 (D 확인 필요).
   - 0.50 m 목표 시뮬 (2026-12-29, block): 도착한 2회의 실제 거리는 0.532, 0.573 m, near 검출률은 둘 다 100%. 0.573 m에서는 block 윗부분이 화면 위쪽 끝에 걸렸다.
   - 0.47 m 목표 시뮬 (2026-12-29, block, 검출 노드 `reliable`): 3/3 도착, 실제 거리 0.480~0.502 m, near 검출률 3회 모두 100%, block 전체가 화면 안에 들어옴. 위치 오차 0.010~0.039 m, yaw 오차 0.099 rad 이하.
@@ -480,13 +480,13 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
   - 카메라 위치 임시값으로 계산한 결과라 관측 자세가 정해지면 D가 다시 확인
 - 시간 제한
   - 단계마다 sim time 기준 제한을 둔다 (이동 90 s). 넘으면 목표를 취소하고 `NAV_FAILED` (`timeout`)
-  - 관측 자세 전환은 자세 하나당 60 s (임시값, 구현 전). 넘으면 취소하고 `UNKNOWN` (`timeout`). 2026-12-29 측정은 약 5~17 s, 이미 그 자세면 0.2~0.4 s
+  - 관측 자세 전환은 자세 하나당 60 s (임시값, 구현 완료(feat/integration 로컬, push 전)). 넘으면 취소하고 `UNKNOWN` (`timeout`). 2026-12-29 측정은 약 5~17 s, 이미 그 자세면 0.2~0.4 s
   - 취소 응답은 5 s까지 기다리고, 응답이 없으면 이번 실행을 중단한다
   - 취소 뒤에 늦게 도착한 이전 목표의 결과는 무시한다
   - `/clock`이 실제 시간(wall time)으로 3 s 넘게 멈추면 `UNKNOWN` (`clock_stopped`)으로 중단한다
 - 종료: 끝나면(성공, 실패, 실행 중단 모두) `/cmd_vel` 0을 1 s 보낸 뒤 노드를 종료한다. DiffDrive가 마지막 명령(0)을 유지해서 차체는 계속 서 있다 (종료 후 5 s 동안 이동 0 m 확인). 노드가 남아 있지 않으므로 다음 실행의 발행자 충돌 확인에 걸리지 않는다. 한 번 실행에 물체 1개.
 - 재시도: 시작 실패 · 이동 실패 · 도착 확인 실패는 같은 실행에서 다시 시도하지 않는다 (가짜 성공이 반복될 수 있음). 재시도는 5.2 재정렬만 한다.
-- 결과 기록: 실행마다 JSON 한 줄로 기록한다 (기본 `~/.ros/mm_task_manager/results.jsonl`). 항목은 최종 상태, `error_code`, 세부 원인, 실패 단계, 재정렬 횟수, 사용한 `standoff_m`, 단계별 걸린 시간, 도착 오차. 나중에 LLM 실패 원인 추정에 쓴다. `align_only` 여부와 요청한 관측 자세 순서도 남긴다 (v0.37, 구현 전).
+- 결과 기록: 실행마다 JSON 한 줄로 기록한다 (기본 `~/.ros/mm_task_manager/results.jsonl`). 항목은 최종 상태, `error_code`, 세부 원인, 실패 단계, 재정렬 횟수, 사용한 `standoff_m`, 단계별 걸린 시간, 도착 오차. 나중에 LLM 실패 원인 추정에 쓴다. `align_only` 여부와 요청한 관측 자세 순서도 남긴다 (v0.37, 구현 완료(feat/integration 로컬, push 전)).
 - **접근 방향(yaw) 고정: `approach_yaw=0` (A, 2026-11-23, block·bolt 각 N=10 반복 검증)**: object 모드로 이동할 때 Nav2 목표 yaw를 물체를 정면으로 바라보는 방향(0 rad, `approach_yaw=0`)으로 강제한다.
   - 배경: 이 개발 VM(Mac+UTM, ogre2 + CPU/software 렌더링)에서는 카메라가 world yaw 기준 `|yaw| 8~11°`를 넘는 특정 방향을 볼 때 항상 회색 화면이 되는 렌더링 버그가 있다(원인: 엔진/소프트웨어 렌더링 조합 자체로 추정, 수정하지 않기로 결정). 안전 구간은 world yaw 0/90/180/270° 각각 중심 `±11°`뿐이라, 물체를 정면(0°)으로 보고 접근하면 이 안전 구간 안에 들어간다.
   - 검증 결과 (block·bolt 각 N=10, Near standoff 0.40 m, 7차 모델, RELIABLE QoS): 둘 다 Nav2 도착 10/10, Align 1차 10/10 성공. 도착 yaw는 물체마다 한쪽으로 치우침(무작위 아님) — block −2.26°~−5.36°(평균 −4.06°), bolt +6.59°~+7.44°(평균 +6.97°). 안전 구간(11°)까지 남은 최소 여유는 block 5.6°, bolt 3.6°. 카메라 회색 감지·충돌 징후 0/10.
@@ -527,7 +527,7 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
 - pre-grasp 자세 변경 (B, 2026-11-21, `feat/grasp` 5741526): YOLO 근거리 검출을 위해 카메라 숙임각을 약 84°에서 69.3°(A 실측 69.2°)로 낮춤. joint4 -1.435083 → -1.190737 rad, 나머지 관절은 그대로. 이전 자세는 `set_pre_grasp_pose_84deg.sh`로 보존. 위 표 · 카메라 TF에 반영 완료 (B 확인, PR #1 답변, 2026-11-21). YOLO 쪽 검증은 진행 중(6장 체크리스트 참고)
 
 - 자세 전환 순서: Far → Near(약 0.60m) → Pre-grasp(약 0.35m) → Grasp (B 제안, 희선님 개인 노션, 2026-11-15)
-- far로 갈 때는 항상 near를 거친다 (A, v0.37, 구현 전). pre_grasp ↔ far를 바로 오가면 그리퍼 끝이 라이다 앞을 지나 `/scan`에 약 0.12 m가 잡힌다.
+- far로 갈 때는 항상 near를 거친다 (A, v0.37, 구현 완료(feat/integration 로컬, push 전)). pre_grasp ↔ far를 바로 오가면 그리퍼 끝이 라이다 앞을 지나 `/scan`에 약 0.12 m가 잡힌다.
   - 2026-12-29 시뮬: pre_grasp → far 직행 7/7회, far → pre_grasp 직행 4/4회 걸림. pre_grasp → near → far는 0/3회 (최소 1.311 m). MoveIt2가 매번 경로를 새로 계획하므로 항상 보장되는 것은 아니다.
 - 출발 전 자세: 상태머신은 이전 실행의 팔 자세를 모르므로, 이동 전에 near → far 순서로 맞춘 뒤 출발한다 (`nav_only` 제외).
   - 시뮬 확인 (A, 2026-12-29): 이미 near일 때 near 재요청 7/7 성공. 시뮬을 켠 직후 자세 → near는 3/3 성공, 라이다에 걸리지 않음 (최소 1.311 m).
@@ -546,7 +546,7 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
 - 관측 자세 전환은 `/arm/observe_pose` 액션을 사용한다 (4.3 참고).
 - near 자세에서 1차 정렬 완료 후 차체를 정지하고 `pre_grasp` 자세로 전환한다. 자세 전환 성공 후 2차 정렬을 수행한다.
 - B의 MoveIt2 기반 ObservePose 서버와 A의 클라이언트 간 로컬 연동 검증 완료 (2026-12-22). 전체 상태머신 및 Visual Servoing 연동 검증은 추후 진행 예정.
-- 자세 전환 구간은 3장 `/task_manager/state`에 `OBSERVE_POSE`로 표시한다 (A, v0.37, 구현 전).
+- 자세 전환 구간은 3장 `/task_manager/state`에 `OBSERVE_POSE`로 표시한다 (A, v0.37, 구현 완료(feat/integration 로컬, push 전)).
 
 깊이 이미지 형식도 D가 재확인: 32FC1(m), NaN/inf는 정렬 쪽 계산에서 제외(원준님은 11/18에 32FC1 가능성이 높다고 답변, 아직 확정 아님). B도 통합 모델 RGB-D 카메라에서 32FC1 확인 (2026-11-21, WSL).
 
@@ -694,3 +694,4 @@ string error_code      # 실패 시 5.3 실패 코드 이름, 성공 시 빈 문
 | 2026-12-22 | v0.35 | MoveIt2·ros2_control·Gazebo 연동 완료 반영. 그리퍼 관절 범위 및 joint_states 발행 경로 수정. ObservePose 액션 이름 및 상세 규격(4.3) 추가. 관측 자세 전환 및 파지 실험 진행 상황 갱신 | B |
 | 2026-12-28 | v0.36 | 3.3에 YOLO 컬러 이미지 구독 QoS 기본값 `best_effort` 기록(C 제안, 정렬 노드의 깊이·camera_info `reliable`은 유지), 검출 기본 모델 7차 OpenVINO(f32) 코드 반영 기록 | A |
 | 2026-12-29 | v0.37 | 상태머신 관측 자세 연결 · 2단계 정렬 설계 반영(구현 전): `OBSERVE_POSE` 단계와 QoS depth 21(3장), `expected_position` 채우는 규칙(4.1), 작업 흐름과 `align_only`(5.0), `standoff_list` 용도와 임시값(5.2), `TF_ERROR`와 세부 원인(5.3), 이동 목표 거리 0.47 m · 시작 확인 · 자세 전환 시간 제한 · TF 멈춤(5.5), far는 near 경유와 시뮬 확인 결과(5.6) | A |
+| 2026-12-29 | v0.38 | v0.37 상태머신 항목의 "구현 전" 표시를 구현 완료(feat/integration 로컬, push 전)로 변경(3장, 4.1, 5.0, 5.3, 5.5, 5.6). 단위 테스트 467개 · mock 시나리오 30개 통과, 시뮬 `align_only` 4/4 성공(block까지 실제 거리 0.358~0.360 m). 파지는 mock으로만 확인 | A |
