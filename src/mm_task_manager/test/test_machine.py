@@ -5,12 +5,11 @@ import pytest
 from mm_task_manager import codes
 from mm_task_manager.machine import (NAV_ABORTED, NAV_CANCELED, NAV_REJECTED, NAV_SUCCEEDED,
                                      AlignResult, CancelDone, CancelGoal, ClockStopped,
-                                     GraspResult, NavResult, PoseSample, PublishTargetClass,
-                                     ReadyStatus, RequestObservePose, SendAlignGoal,
-                                     SendGraspGoal, SendNavGoal, Start, TargetDistance,
+                                     GraspResult, NavResult, ObservePoseResult, PoseSample,
+                                     PublishTargetClass, ReadyStatus, SendAlignGoal,
+                                     SendGraspGoal, SendNavGoal, SendObservePose, Start,
                                      TaskMachine, Tick, WriteRecord)
 from mm_task_manager.mission import Mission
-from mm_task_manager.pose_transition import PRE_GRASP
 from mm_task_manager.states import State
 
 GOAL = (1.0, 2.0, 0.5)
@@ -31,7 +30,7 @@ def of_type(cmds, cls):
 
 def ready(now, **overrides):
     kw = dict(localization_active=True, navigation_active=True, nav_server_ready=True,
-              map_odom_stamp=now)
+              map_odom_stamp=now, align_server_ready=True, observe_pose_server_ready=True)
     kw.update(overrides)
     return ReadyStatus(now=now, **kw)
 
@@ -44,9 +43,18 @@ def record_of(cmds):
 
 # ---- 상태까지 진행시키는 도우미 ----
 
+def finish_poses(m, cmds, now):
+    """보낸 관측 자세를 모두 바로 성공시키고 그다음 명령을 돌려준다."""
+    while of_type(cmds, SendObservePose):
+        assert m.state == State.OBSERVE_POSE
+        token = of_type(cmds, SendObservePose)[0].token
+        cmds = m.handle(ObservePoseResult(now=now, token=token, success=True))
+    return cmds
+
+
 def to_navigate(m, now=0.0):
     m.handle(Start(now=now))
-    cmds = m.handle(ready(now + 1.0))
+    cmds = finish_poses(m, m.handle(ready(now + 1.0)), now + 1.0)
     assert m.state == State.NAVIGATE
     return of_type(cmds, SendNavGoal)[0].token
 
@@ -59,13 +67,20 @@ def to_verify(m):
 
 def to_align(m):
     to_verify(m)
-    cmds = m.handle(PoseSample(now=10.5, pose=GOAL, map_odom_stamp=10.5))
+    cmds = finish_poses(m, m.handle(PoseSample(now=10.5, pose=GOAL, map_odom_stamp=10.5)), 10.5)
     assert m.state == State.ALIGN
-    return of_type(cmds, SendAlignGoal)[0]
+    return of_type(cmds, SendAlignGoal)[0]          # near 1차 정렬
+
+
+def to_final_align(m):
+    near = to_align(m)
+    cmds = finish_poses(m, m.handle(AlignResult(now=15.0, token=near.token, success=True)), 15.0)
+    assert m.state == State.ALIGN
+    return of_type(cmds, SendAlignGoal)[0]          # pre_grasp 2차 정렬
 
 
 def to_grasp(m):
-    goal = to_align(m)
+    goal = to_final_align(m)
     cmds = m.handle(AlignResult(now=20.0, token=goal.token, success=True))
     assert m.state == State.GRASP
     return of_type(cmds, SendGraspGoal)[0]
@@ -289,15 +304,19 @@ def test_future_map_odom_stamp_is_fresh():
 
 # ---- 정렬 ----
 
-def test_arrival_ok_sends_align_with_first_standoff():
+def test_two_stage_align_near_then_pre_grasp():
     m = make(nav_only=False)
-    goal = to_align(m)
-    assert (goal.target_class, goal.standoff_m, goal.timeout_sec) == ('block', 0.32, 30.0)
+    near = to_align(m)
+    assert (near.target_class, near.standoff_m, near.timeout_sec) == ('block', 0.40, 30.0)
+    m = make(nav_only=False)
+    final = to_final_align(m)
+    assert (final.target_class, final.standoff_m, final.timeout_sec) == ('block', 0.35, 30.0)
 
 
 @pytest.mark.parametrize('code, expected', [
     (codes.OBJECT_NOT_FOUND, codes.OBJECT_NOT_FOUND),
     (codes.ALIGN_TIMEOUT, codes.ALIGN_TIMEOUT),
+    (codes.TF_ERROR, codes.TF_ERROR),
     ('', codes.UNKNOWN),
 ])
 def test_align_failure(code, expected):
@@ -331,7 +350,7 @@ def test_grasp_success():
     assert m.state == State.SUCCEEDED
     rec = record_of(cmds)
     assert rec['realign_count'] == 0
-    assert rec['standoffs_used'] == [0.32]
+    assert rec['standoffs_used'] == [0.40, 0.35]
 
 
 def test_realign_twice_then_success():
@@ -348,11 +367,12 @@ def test_realign_twice_then_success():
         cmds = m.handle(AlignResult(now=now + 5, token=align.token, success=True))
         grasp = of_type(cmds, SendGraspGoal)[0]
         now += 10
-    assert standoffs == [0.32, 0.35]
+    assert standoffs == [0.32, 0.335]
     rec = record_of(m.handle(GraspResult(now=now, token=grasp.token, success=True)))
     assert m.state == State.SUCCEEDED
     assert rec['realign_count'] == 2
-    assert rec['standoffs_used'] == [0.32, 0.32, 0.35]
+    assert rec['standoffs_used'] == [0.40, 0.35, 0.32, 0.335]
+    assert rec['observe_poses'] == ['near', 'far', 'near', 'pre_grasp']   # 재정렬은 자세를 안 바꿈
 
 
 def test_ik_failed_three_times_fails():
@@ -466,7 +486,7 @@ def test_record_contents():
 
 def test_stage_durations_accumulate_over_realign():
     m = make(nav_only=False)
-    grasp = to_grasp(m)                          # ALIGN 10.5~20.0
+    grasp = to_grasp(m)                          # ALIGN 10.5~20.0 (두 번, 자세 전환은 0 s)
     cmds = m.handle(GraspResult(now=25.0, token=grasp.token, success=False,
                                 error_code=codes.IK_FAILED))
     align = of_type(cmds, SendAlignGoal)[0]
@@ -488,20 +508,24 @@ def test_record_written_once_and_terminal_ignores_events():
 
 def test_tokens_are_unique_per_goal():
     m = make(nav_only=False)
-    nav_token = to_navigate(m)
-    m.handle(NavResult(now=10.0, token=nav_token, status=NAV_SUCCEEDED))
-    cmds = m.handle(PoseSample(now=10.5, pose=GOAL, map_odom_stamp=10.5))
-    align_token = of_type(cmds, SendAlignGoal)[0].token
-    cmds = m.handle(AlignResult(now=20.0, token=align_token, success=True))
-    grasp_token = of_type(cmds, SendGraspGoal)[0].token
-    assert len({nav_token, align_token, grasp_token}) == 3
+    tokens, handle = [], m.handle
+
+    def recording(ev):
+        cmds = handle(ev)
+        tokens.extend(c.token for c in cmds
+                      if isinstance(c, (SendObservePose, SendNavGoal, SendAlignGoal, SendGraspGoal)))
+        return cmds
+
+    m.handle = recording
+    to_grasp(m)
+    assert len(tokens) == len(set(tokens)) == 8         # 자세 4, 이동 1, 정렬 2, 파지 1
 
 
 # ---- object 모드: 물체 위치로 이동 목표 계산 (interfaces.md 5.5) ----
 
 OBJECT = (2.0, 1.0)
 START = (1.0, 0.0, 0.3)          # 출발 위치 (map→base_link), yaw는 계산에 안 씀
-D = 0.32 + 0.15                  # standoff_list[0] + nav_standoff_margin_m (기본 0.15)
+D = 0.40 + 0.07                  # near_standoff_m + nav_standoff_margin_m
 # 기본 approach_yaw = 0.0 (interfaces.md 5.5, 2026-11-23): 물체의 -x 쪽에서 +x 방향으로 바라봄, 출발 위치와 무관
 EXPECTED_GOAL = (OBJECT[0] - D, OBJECT[1], 0.0)
 # approach_yaw를 출발→물체 방향(pi/4)으로 직접 주면 예전(출발 방향 접근)과 같은 목표
@@ -561,8 +585,8 @@ def test_object_mode_explicit_approach_yaw(yaw, expected):
     assert math.hypot(OBJECT[0] - goal.x, OBJECT[1] - goal.y) == pytest.approx(D)
 
 
-def test_object_mode_uses_first_standoff_and_margin():
-    m = make_object(standoff_list=[0.30, 0.22, 0.28], nav_standoff_margin_m=0.20)
+def test_object_mode_uses_near_standoff_and_margin():
+    m = make_object(near_standoff_m=0.30, nav_standoff_margin_m=0.20)
     m.handle(Start(now=0.0))
     goal = of_type(m.handle(ready(1.0, robot_pose=(0.0, 1.0, 0.0))), SendNavGoal)[0]
     assert (goal.x, goal.y, goal.yaw) == pytest.approx((2.0 - 0.50, 1.0, 0.0))
@@ -616,79 +640,145 @@ def test_object_mode_failure_before_goal_records_no_goal():
     assert rec['nav_goal_mode'] == 'object'
 
 
-# ---- 정렬 중 Near→Pre-grasp 전환 요청 (거리 기준 0.35 m, 희선님 확정 PR #1 2026-11-17) ----
+# ---- 관측 자세 전환 (interfaces.md 5.0, 5.6 v0.37) ----
 
-def test_pregrasp_requested_when_target_comes_within_threshold():
+def test_full_run_command_order():
     m = make(nav_only=False)
-    to_align(m)
-    cmds = m.handle(TargetDistance(now=11.0, distance_m=0.30))
-    assert cmds == [RequestObservePose(pose_name=PRE_GRASP, distance_m=0.30)]
-    assert m.state == State.ALIGN       # 전환 요청만 하고 정렬은 계속
+    sent, handle = [], m.handle
+
+    def recording(ev):
+        cmds = handle(ev)
+        for c in cmds:
+            if isinstance(c, SendObservePose):
+                sent.append(c.pose_name)
+            elif isinstance(c, SendNavGoal):
+                sent.append('nav')
+            elif isinstance(c, SendAlignGoal):
+                sent.append(c.standoff_m)
+            elif isinstance(c, SendGraspGoal):
+                sent.append('grasp')
+        return cmds
+
+    m.handle = recording
+    to_grasp(m)
+    # far로는 항상 near를 거쳐서 간다
+    assert sent == ['near', 'far', 'nav', 'near', 0.40, 'pre_grasp', 0.35, 'grasp']
 
 
-def test_pregrasp_not_requested_while_target_is_far():
+def test_nav_only_never_moves_arm():
+    m = make(nav_only=True)
+    m.handle(Start(now=0.0))
+    # 정렬 · 관측 자세 서버가 없어도 출발한다
+    cmds = m.handle(ready(1.0, align_server_ready=False, observe_pose_server_ready=False))
+    assert m.state == State.NAVIGATE and of_type(cmds, SendObservePose) == []
+    m.handle(NavResult(now=10.0, token=of_type(cmds, SendNavGoal)[0].token, status=NAV_SUCCEEDED))
+    rec = record_of(m.handle(PoseSample(now=10.5, pose=GOAL, map_odom_stamp=10.5)))
+    assert (rec['final_state'], rec['observe_poses'], rec['standoffs_used']) == ('SUCCEEDED', [], [])
+
+
+@pytest.mark.parametrize('overrides, detail', [
+    (dict(align_server_ready=False), codes.ALIGN_SERVER_UNAVAILABLE),
+    (dict(observe_pose_server_ready=False), codes.OBSERVE_POSE_SERVER_UNAVAILABLE),
+])
+def test_missing_servers_not_ready(overrides, detail):
     m = make(nav_only=False)
-    to_align(m)
-    assert m.handle(TargetDistance(now=11.0, distance_m=0.50)) == []
+    m.handle(Start(now=0.0))
+    assert m.handle(ready(1.0, **overrides)) == []
+    rec = record_of(m.handle(Tick(now=30.1)))
+    assert (rec['error_code'], rec['detail']) == (codes.NAV_NOT_READY, detail)
 
 
-def test_pregrasp_threshold_comes_from_mission():
-    m = make(nav_only=False, pregrasp_switch_distance_m=0.45)
-    to_align(m)
-    assert of_type(m.handle(TargetDistance(now=11.0, distance_m=0.40)), RequestObservePose)
+def test_align_only_succeeds_after_second_align():
+    m = make(nav_only=False, align_only=True)
+    goal = to_final_align(m)
+    cmds = m.handle(AlignResult(now=20.0, token=goal.token, success=True))
+    assert m.state == State.SUCCEEDED and of_type(cmds, SendGraspGoal) == []
+    rec = record_of(cmds)
+    assert (rec['align_only'], rec['standoffs_used'], rec['observe_poses']) == \
+        (True, [0.40, 0.35], ['near', 'far', 'near', 'pre_grasp'])
 
 
-def test_pregrasp_requested_only_once():
+@pytest.mark.parametrize('code, detail, expected', [
+    (codes.UNKNOWN, codes.REJECTED, codes.REJECTED),
+    (codes.UNKNOWN, codes.ABORTED, codes.ABORTED),
+    ('', '', codes.ABORTED),                         # 서버가 이유 없이 success false
+])
+def test_observe_pose_failure(code, detail, expected):
     m = make(nav_only=False)
-    to_align(m)
-    m.handle(TargetDistance(now=11.0, distance_m=0.30))
-    assert m.handle(TargetDistance(now=11.1, distance_m=0.28)) == []
+    m.handle(Start(now=0.0))
+    pose = of_type(m.handle(ready(1.0)), SendObservePose)[0]
+    cmds = m.handle(ObservePoseResult(now=5.0, token=pose.token, success=False,
+                                      error_code=code, detail=detail))
+    assert m.state == State.FAILED
+    assert of_type(cmds, SendNavGoal) == of_type(cmds, SendObservePose) == []
+    rec = record_of(cmds)
+    assert (rec['error_code'], rec['detail'], rec['failed_stage']) == \
+        (codes.UNKNOWN, expected, 'OBSERVE_POSE')
 
 
-def test_pregrasp_not_requested_again_after_realign():
-    # 팔은 이미 pre-grasp 쪽으로 보냈으므로 재정렬 때 다시 요청하지 않는다
+def test_observe_pose_timeout_is_per_pose_and_cancels():
     m = make(nav_only=False)
-    grasp = to_grasp(m)
-    m.handle(TargetDistance(now=19.0, distance_m=0.30))     # GRASP 중이라 무시
-    cmds = m.handle(GraspResult(now=30.0, token=grasp.token, success=False,
-                                error_code=codes.IK_FAILED))
-    assert m.state == State.ALIGN and of_type(cmds, SendAlignGoal)
-    # 첫 정렬 땐 거리 값을 못 받아 요청이 없었으므로, 재정렬 중 처음 들어오면 요청한다
-    assert of_type(m.handle(TargetDistance(now=31.0, distance_m=0.30)), RequestObservePose)
-    assert m.handle(TargetDistance(now=31.1, distance_m=0.29)) == []
+    m.handle(Start(now=0.0))
+    near = of_type(m.handle(ready(1.0)), SendObservePose)[0]
+    far = of_type(m.handle(ObservePoseResult(now=50.0, token=near.token, success=True)),
+                  SendObservePose)[0]
+    assert m.handle(Tick(now=110.0)) == []           # 두 번째 자세의 마감 50 + 60, 경계값은 아직 아님
+    cmds = m.handle(Tick(now=110.1))
+    assert m.state == State.CANCELING
+    assert of_type(cmds, CancelGoal) == [CancelGoal(token=far.token)]
+    rec = record_of(m.handle(ObservePoseResult(now=111.0, token=far.token, success=False,
+                                               detail=codes.CANCELED)))
+    assert (rec['error_code'], rec['detail'], rec['failed_stage'], rec['aborted']) == \
+        (codes.UNKNOWN, codes.TIMEOUT, 'OBSERVE_POSE', False)
 
 
-def test_pregrasp_requested_in_first_align_not_repeated_in_realign():
+def test_old_pose_result_is_ignored():
     m = make(nav_only=False)
-    goal = to_align(m)
-    m.handle(TargetDistance(now=11.0, distance_m=0.30))
-    grasp = of_type(m.handle(AlignResult(now=20.0, token=goal.token, success=True)),
-                    SendGraspGoal)[0]
-    m.handle(GraspResult(now=30.0, token=grasp.token, success=False,
+    m.handle(Start(now=0.0))
+    near = of_type(m.handle(ready(1.0)), SendObservePose)[0]
+    m.handle(ObservePoseResult(now=5.0, token=near.token, success=True))
+    assert m.handle(ObservePoseResult(now=5.1, token=near.token, success=True)) == []
+    assert m.state == State.OBSERVE_POSE             # far 결과를 계속 기다림
+
+
+def test_clock_stopped_while_observe_pose_cancels():
+    m = make(nav_only=False)
+    m.handle(Start(now=0.0))
+    pose = of_type(m.handle(ready(1.0)), SendObservePose)[0]
+    cmds = m.handle(ClockStopped(now=3.0))
+    assert of_type(cmds, CancelGoal) == [CancelGoal(token=pose.token)]
+    assert record_of(cmds)['failed_stage'] == 'OBSERVE_POSE'
+
+
+# ---- expected_position (interfaces.md 4.1) ----
+
+def _all_aligns(m, goal_pose):
+    """재정렬 한 번까지 보낸 Align 목표 모두."""
+    aligns, handle = [], m.handle
+
+    def recording(ev):
+        cmds = handle(ev)
+        aligns.extend(of_type(cmds, SendAlignGoal))
+        return cmds
+
+    m.handle = recording
+    m.handle(Start(now=0.0))
+    cmds = finish_poses(m, m.handle(ready(1.0, robot_pose=START)), 1.0)
+    m.handle(NavResult(now=10.0, token=of_type(cmds, SendNavGoal)[0].token, status=NAV_SUCCEEDED))
+    finish_poses(m, m.handle(PoseSample(now=10.5, pose=goal_pose, map_odom_stamp=10.5)), 10.5)
+    finish_poses(m, m.handle(AlignResult(now=15.0, token=aligns[-1].token, success=True)), 15.0)
+    cmds = m.handle(AlignResult(now=20.0, token=aligns[-1].token, success=True))
+    m.handle(GraspResult(now=25.0, token=of_type(cmds, SendGraspGoal)[0].token, success=False,
                          error_code=codes.IK_FAILED))
-    assert m.state == State.ALIGN
-    assert m.handle(TargetDistance(now=31.0, distance_m=0.30)) == []
+    return aligns
 
 
-def test_target_distance_ignored_outside_align():
-    m = make(nav_only=False)
-    to_navigate(m)
-    assert m.handle(TargetDistance(now=5.0, distance_m=0.10)) == []
-    m2 = make(nav_only=False)
-    to_grasp(m2)
-    assert m2.handle(TargetDistance(now=21.0, distance_m=0.10)) == []
+def test_object_mode_every_align_has_expected_position():
+    aligns = _all_aligns(make_object(nav_only=False), EXPECTED_GOAL)
+    assert [a.standoff_m for a in aligns] == [0.40, 0.35, 0.32]
+    assert [(a.expected_xy, a.expected_radius_m) for a in aligns] == [(OBJECT, 0.08)] * 3
 
 
-def test_record_has_pregrasp_request_distance():
-    m = make(nav_only=False)
-    grasp = to_grasp(m)
-    rec = record_of(m.handle(GraspResult(now=30.0, token=grasp.token, success=True)))
-    assert rec['pregrasp_request_distance_m'] is None
-
-    m = make(nav_only=False)
-    goal = to_align(m)
-    m.handle(TargetDistance(now=11.0, distance_m=0.30))
-    grasp = of_type(m.handle(AlignResult(now=20.0, token=goal.token, success=True)),
-                    SendGraspGoal)[0]
-    rec = record_of(m.handle(GraspResult(now=30.0, token=grasp.token, success=True)))
-    assert rec['pregrasp_request_distance_m'] == 0.30
+def test_goal_mode_align_has_no_expected_position():
+    aligns = _all_aligns(make(nav_only=False), GOAL)
+    assert [(a.expected_xy, a.expected_radius_m) for a in aligns] == [(None, 0.0)] * 3

@@ -10,7 +10,6 @@ from typing import Optional, Tuple
 
 from mm_task_manager import codes
 from mm_task_manager.geometry import approach_goal, arrival_error, arrival_ok, tf_fresh
-from mm_task_manager.pose_transition import PRE_GRASP, needs_pregrasp
 from mm_task_manager.retry import REALIGN, after_grasp_failure, standoff_for
 from mm_task_manager.states import TERMINAL_STATES, State
 
@@ -26,8 +25,13 @@ _NAV_FAIL_DETAIL = {
     NAV_REJECTED: codes.REJECTED,
 }
 
+# 관측 자세 이름 (interfaces.md 5.6)
+FAR = 'far'
+NEAR = 'near'
+PRE_GRASP = 'pre_grasp'
+
 # 목표가 진행 중인 상태 (/clock 정지 시 취소 대상). CANCELING은 이미 취소를 보냈으므로 제외
-_GOAL_STATES = (State.NAVIGATE, State.ALIGN, State.GRASP)
+_GOAL_STATES = (State.OBSERVE_POSE, State.NAVIGATE, State.ALIGN, State.GRASP)
 
 
 # ---- 이벤트 ----
@@ -51,6 +55,8 @@ class ReadyStatus:
     map_odom_stamp: Optional[float]         # None = 조회 실패
     cmd_vel_other_publishers: int = 0       # 자기 말고 /cmd_vel 발행자 수
     robot_pose: Optional[Tuple[float, float, float]] = None   # map→base_link, object 모드 출발 위치
+    align_server_ready: bool = False            # 아래 둘은 nav_only면 보지 않음
+    observe_pose_server_ready: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,9 +92,12 @@ class GraspResult:
 
 
 @dataclass(frozen=True)
-class TargetDistance:
+class ObservePoseResult:
     now: float
-    distance_m: float       # /perception/target_pose(base_link)의 물체 수평거리 (interfaces.md 5.6)
+    token: int
+    success: bool
+    error_code: str = ''
+    detail: str = ''        # rejected, aborted, canceled
 
 
 @dataclass(frozen=True)
@@ -123,6 +132,8 @@ class SendAlignGoal:
     target_class: str
     standoff_m: float
     timeout_sec: float
+    expected_xy: Optional[Tuple[float, float]] = None   # map 기준 물체 위치, None = 안 보냄 (4.1)
+    expected_radius_m: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -133,10 +144,9 @@ class SendGraspGoal:
 
 
 @dataclass(frozen=True)
-class RequestObservePose:
-    """정렬 중 관측 자세 전환 요청. 요청 방식은 D·B 확인 전이라 노드는 아직 로그만 남긴다."""
+class SendObservePose:
+    token: int
     pose_name: str
-    distance_m: float       # 요청하게 만든 물체 수평거리
 
 
 @dataclass(frozen=True)
@@ -171,8 +181,11 @@ class TaskMachine:
         self._ready_reason = codes.NO_READY_STATUS
 
         self._realign_count = 0
-        self._pregrasp_distance = None      # Near→Pre-grasp 전환을 요청한 거리 (한 실행에 한 번)
-        self._standoffs_used = []
+        self._pose_queue = []               # 이어서 보낼 관측 자세
+        self._after_poses = None            # 자세 전환이 다 끝나면 부를 함수(now) → 명령 목록
+        self._near_aligned = False          # near 1차 정렬을 마쳤는지
+        self._poses_requested = []
+        self._standoffs_used = []           # near 1차 정렬 포함, 보낸 순서대로
         self._arrival = None
         self._start_time = None
         # 이동 목표 (x, y, yaw): goal 모드는 미션 값, object 모드는 출발할 때 계산 (5.5)
@@ -194,6 +207,7 @@ class TaskMachine:
 
         handler = {
             State.WAIT_READY: self._wait_ready,
+            State.OBSERVE_POSE: self._observe_pose,
             State.NAVIGATE: self._navigate,
             State.VERIFY_ARRIVAL: self._verify_arrival,
             State.ALIGN: self._align,
@@ -216,12 +230,28 @@ class TaskMachine:
                 return []                   # discovery 대기
             reason = self._not_ready_reason(ev)
             if reason is None:
-                return self._send_nav(ev.now, ev.robot_pose)
+                self._set_nav_goal(ev.robot_pose)
+                if self.m.nav_only:
+                    return self._send_nav(ev.now)
+                # 이전 실행의 팔 자세를 모르므로 near를 거쳐 far로 (라이다 앞을 지나지 않게, 5.6)
+                return self._start_poses(ev.now, [NEAR, FAR], self._send_nav)
             self._ready_reason = reason
             return []
         if isinstance(ev, Tick) and ev.now > self._deadline:
             return self._finish(State.FAILED, ev.now, codes.NAV_NOT_READY, self._ready_reason,
                                 failed_stage=State.WAIT_READY)
+        return []
+
+    def _observe_pose(self, ev):
+        if isinstance(ev, ObservePoseResult) and ev.token == self._active_token:
+            if not ev.success:
+                return self._finish(State.FAILED, ev.now, codes.UNKNOWN, ev.detail or codes.ABORTED,
+                                    failed_stage=State.OBSERVE_POSE)
+            if self._pose_queue:
+                return self._send_next_pose(ev.now)
+            return self._after_poses(ev.now)
+        if isinstance(ev, Tick) and ev.now > self._deadline:
+            return self._start_cancel(ev.now, codes.UNKNOWN, State.OBSERVE_POSE)
         return []
 
     def _navigate(self, ev):
@@ -254,13 +284,16 @@ class TaskMachine:
                                 failed_stage=State.VERIFY_ARRIVAL)
         if self.m.nav_only:
             return self._finish(State.SUCCEEDED, ev.now)
-        return self._send_align(ev.now)
+        return self._start_poses(ev.now, [NEAR], self._send_align)
 
     def _align(self, ev):
-        if isinstance(ev, TargetDistance):
-            return self._maybe_request_pregrasp(ev)
         if isinstance(ev, AlignResult) and ev.token == self._active_token:
             if ev.success:
+                if not self._near_aligned:
+                    self._near_aligned = True
+                    return self._start_poses(ev.now, [PRE_GRASP], self._send_align)
+                if self.m.align_only:
+                    return self._finish(State.SUCCEEDED, ev.now)
                 return self._send_grasp(ev.now)
             return self._finish(State.FAILED, ev.now, ev.error_code or codes.UNKNOWN, ev.detail,
                                 failed_stage=State.ALIGN)
@@ -284,7 +317,8 @@ class TaskMachine:
     def _canceling(self, ev):
         p = self._pending
         token_done = (isinstance(ev, CancelDone)
-                      or isinstance(ev, (NavResult, AlignResult, GraspResult)))
+                      or isinstance(ev, (ObservePoseResult, NavResult, AlignResult,
+                                          GraspResult)))
         if token_done and ev.token == self._active_token:
             return self._finish(State.FAILED, ev.now, p.error_code, p.detail,
                                 failed_stage=p.stage)
@@ -304,15 +338,6 @@ class TaskMachine:
 
     # ---- 도우미 ----
 
-    def _maybe_request_pregrasp(self, ev):
-        # 팔이 이미 pre-grasp 쪽으로 갔다고 보고 재정렬 때도 다시 요청하지 않는다
-        if self._pregrasp_distance is not None:
-            return []
-        if not needs_pregrasp(ev.distance_m, self.m.pregrasp_switch_distance_m):
-            return []
-        self._pregrasp_distance = ev.distance_m
-        return [RequestObservePose(pose_name=PRE_GRASP, distance_m=ev.distance_m)]
-
     def _not_ready_reason(self, ev):
         if ev.cmd_vel_other_publishers > 0:
             return codes.CMD_VEL_CONFLICT
@@ -320,6 +345,11 @@ class TaskMachine:
             return codes.LIFECYCLE_INACTIVE
         if not ev.nav_server_ready:
             return codes.NAV_SERVER_UNAVAILABLE
+        if not self.m.nav_only:
+            if not ev.align_server_ready:
+                return codes.ALIGN_SERVER_UNAVAILABLE
+            if not ev.observe_pose_server_ready:
+                return codes.OBSERVE_POSE_SERVER_UNAVAILABLE
         if not tf_fresh(ev.map_odom_stamp, ev.now, self.m.tf_max_age_sec):
             return codes.TF_STALE
         if self._object_mode and ev.robot_pose is None:
@@ -331,10 +361,25 @@ class TaskMachine:
         self._active_token = self._token
         return self._token
 
-    def _send_nav(self, now, robot_pose):
+    def _start_poses(self, now, poses, then):
+        """poses를 차례로 보내고 모두 성공하면 then(now). 연달아 바꿔도 상태는 OBSERVE_POSE 한 번."""
+        self._enter(State.OBSERVE_POSE, now)
+        self._pose_queue = list(poses)
+        self._after_poses = then
+        return self._send_next_pose(now)
+
+    def _send_next_pose(self, now):
+        pose = self._pose_queue.pop(0)
+        self._poses_requested.append(pose)
+        self._deadline = now + self.m.observe_pose_timeout_sec      # 자세 하나당
+        return [SendObservePose(token=self._new_token(), pose_name=pose)]
+
+    def _set_nav_goal(self, robot_pose):
         if self._object_mode:
             self._nav_goal = approach_goal((self.m.object_x, self.m.object_y), robot_pose,
                                            self.m.approach_distance, approach_yaw=self.m.approach_yaw)
+
+    def _send_nav(self, now):
         self._enter(State.NAVIGATE, now)
         self._deadline = now + self.m.nav_timeout_sec
         x, y, yaw = self._nav_goal
@@ -343,10 +388,16 @@ class TaskMachine:
     def _send_align(self, now):
         self._enter(State.ALIGN, now)
         self._deadline = now + self.m.align_timeout_sec + self.m.align_margin_sec
-        standoff = standoff_for(self._realign_count, self.m.standoff_list)
+        # near 1차 정렬 → pre_grasp 2차 정렬 · 재정렬 (5.6, 5.2)
+        standoff = (standoff_for(self._realign_count, self.m.standoff_list) if self._near_aligned
+                    else self.m.near_standoff_m)
         self._standoffs_used.append(standoff)
         return [SendAlignGoal(token=self._new_token(), target_class=self.m.target_class,
-                              standoff_m=standoff, timeout_sec=self.m.align_timeout_sec)]
+                              standoff_m=standoff, timeout_sec=self.m.align_timeout_sec,
+                              expected_xy=((self.m.object_x, self.m.object_y)
+                                           if self._object_mode else None),
+                              expected_radius_m=(self.m.expected_radius_m
+                                                 if self._object_mode else 0.0))]
 
     def _send_grasp(self, now):
         self._enter(State.GRASP, now)
@@ -379,6 +430,7 @@ class TaskMachine:
             'object': [self.m.object_x, self.m.object_y] if self._object_mode else None,
             'approach_distance': self.m.approach_distance if self._object_mode else None,
             'nav_only': self.m.nav_only,
+            'align_only': self.m.align_only,
             'final_state': final_state.value,
             'error_code': error_code,
             'detail': detail,
@@ -386,7 +438,7 @@ class TaskMachine:
             'aborted': aborted,
             'cancel_no_response': cancel_no_response,
             'realign_count': self._realign_count,
-            'pregrasp_request_distance_m': self._pregrasp_distance,
+            'observe_poses': list(self._poses_requested),
             'standoffs_used': list(self._standoffs_used),
             'arrival': self._arrival,
             'stage_durations': dict(self._durations),

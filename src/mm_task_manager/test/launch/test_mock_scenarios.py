@@ -1,12 +1,11 @@
-"""mock 시나리오 S1~S25 자동 시험 (launch_testing).
+"""mock 시나리오 S1~S29 자동 시험 (launch_testing).
 
 colcon test로 실행한다 (README 참고). 시나리오마다 mock 노드와 task_manager를 띄우고,
 task_manager가 스스로 끝나기를 SCENARIO_TIMEOUT_SEC까지만 기다린다 (멈춘 시나리오가 전체를 막지 않게).
 끝난 뒤 결과 기록(JSONL), /cmd_vel · /task_manager/state 기록(CSV),
 mock_nav_server가 받은 이동 목표(CSV)를 기대값과 비교한다.
-S16~S24(정렬 · 파지까지, nav_only false)는 mock Align/Grasp 서버와 mock target_pose를 같이 띄우고
-받은 Align/Grasp 목표(CSV)도 비교한다. 정렬 중 Near→Pre-grasp 전환 요청(결과 기록 ·
-task_manager "not sent" 경고 로그)도 확인한다 (기준 0.35 m, 희선님 확정 PR #1 2026-11-17).
+S16~S24, S26~S29(정렬 · 파지까지, nav_only false)는 mock Align/Grasp/관측 자세 서버와 mock
+target_pose를 같이 띄우고 받은 목표(CSV)도 비교한다.
 """
 
 import csv
@@ -31,7 +30,7 @@ SCENARIO_TIMEOUT_SEC = 45.0
 # recorder가 먼저 뜨도록 task_manager를 늦게 시작. WAIT_READY부터 받는 것은 이 지연이 아니라
 # wait_state_subscribers(common.yaml)가 맡는다 (새로 뜬 task_manager의 discovery가 2~3 s 걸릴 수 있음)
 START_DELAY_SEC = 3.0
-FULL_START_DELAY_SEC = 4.0     # S16~S23은 mock이 3개 더 떠서 discovery가 늦음 (2.0 s면 WAIT_READY까지 놓친 적 있음)
+FULL_START_DELAY_SEC = 4.0     # 정렬 · 파지 시나리오는 mock이 최대 4개 더 떠서 discovery가 늦음 (2.0 s면 WAIT_READY까지 놓친 적 있음)
 FINAL_ZERO_SEC = 1.0           # mission_test_room.yaml final_zero_sec
 
 OK = ['IDLE', 'WAIT_READY', 'NAVIGATE', 'VERIFY_ARRIVAL', 'SUCCEEDED']
@@ -39,12 +38,16 @@ NAV_FAIL = ['IDLE', 'WAIT_READY', 'NAVIGATE', 'FAILED']
 ARRIVAL_FAIL = ['IDLE', 'WAIT_READY', 'NAVIGATE', 'VERIFY_ARRIVAL', 'FAILED']
 TIMEOUT_FAIL = ['IDLE', 'WAIT_READY', 'NAVIGATE', 'CANCELING', 'FAILED']
 NOT_READY = ['IDLE', 'WAIT_READY', 'FAILED']
-_TO_ALIGN = ['IDLE', 'WAIT_READY', 'NAVIGATE', 'VERIFY_ARRIVAL', 'ALIGN']
+_TO_NEAR = ['IDLE', 'WAIT_READY', 'OBSERVE_POSE', 'NAVIGATE', 'VERIFY_ARRIVAL', 'OBSERVE_POSE']
+_TO_ALIGN = _TO_NEAR + ['ALIGN', 'OBSERVE_POSE', 'ALIGN']      # near 정렬, pre_grasp 정렬
 FULL_OK = _TO_ALIGN + ['GRASP', 'SUCCEEDED']
+ALIGN_ONLY_OK = _TO_ALIGN + ['SUCCEEDED']
 REALIGN_OK = _TO_ALIGN + ['GRASP', 'ALIGN', 'GRASP', 'SUCCEEDED']
 REALIGN_FAIL = _TO_ALIGN + ['GRASP', 'ALIGN', 'GRASP', 'ALIGN', 'GRASP', 'FAILED']
-ALIGN_FAIL = _TO_ALIGN + ['FAILED']
-ALIGN_CANCEL = _TO_ALIGN + ['CANCELING', 'FAILED']
+ALIGN_FAIL = _TO_NEAR + ['ALIGN', 'FAILED']
+ALIGN_CANCEL = _TO_NEAR + ['ALIGN', 'CANCELING', 'FAILED']
+POSE_FAIL = ['IDLE', 'WAIT_READY', 'OBSERVE_POSE', 'FAILED']
+POSE_CANCEL = _TO_NEAR + ['CANCELING', 'FAILED']
 GRASP_FAIL = _TO_ALIGN + ['GRASP', 'FAILED']
 
 # 시나리오: (최종 상태, error_code, detail, aborted, cancel_no_response, 단계 순서)
@@ -81,34 +84,47 @@ EXPECTED = {
     # 취소 거부: 거부를 완료로 보지 않고 cancel_timeout_sec까지 CANCELING → 중단 (README 실행 규칙)
     # cancel_no_response는 거부 응답이 와도 지금 동작대로 true (시간 제한으로 끝난 취소)
     's25_cancel_rejected': ('FAILED', 'NAV_FAILED', 'timeout', True, True, TIMEOUT_FAIL),
+    's26_align_only': ('SUCCEEDED', '', '', False, False, ALIGN_ONLY_OK),
+    's27_observe_pose_aborted': ('FAILED', 'UNKNOWN', 'aborted', False, False, POSE_FAIL),
+    's28_observe_pose_timeout': ('FAILED', 'UNKNOWN', 'timeout', False, False, POSE_CANCEL),
+    's29_observe_pose_server_missing': ('FAILED', 'NAV_NOT_READY',
+                                        'observe_pose_server_unavailable', False, False,
+                                        NOT_READY),
 }
 
 # 정렬 · 파지 시나리오: (Align 호출마다 standoff_m, Grasp 호출 수, 실패 단계, 재정렬 횟수)
-# standoff_list [0.32, 0.32, 0.35] (mission_test_room.yaml, placeholder)
+# near_standoff_m 0.40, standoff_list [0.35, 0.32, 0.335] (mission_test_room.yaml, 임시값)
 FULL = {
-    's16_full_success': ([0.32], 1, '', 0),
-    's17_ik_retry_success': ([0.32, 0.32], 2, '', 1),
-    's18_ik_retry_exhausted': ([0.32, 0.32, 0.35], 3, 'GRASP', 2),
-    's19_align_not_found': ([0.32], 0, 'ALIGN', 0),
-    's20_align_timeout': ([0.32], 0, 'ALIGN', 0),
-    's21_no_target_pose': ([0.32], 0, 'GRASP', 0),
-    's22_grasp_miss': ([0.32], 1, 'GRASP', 0),
-    's23_target_far': ([0.32], 1, '', 0),
-    's24_target_pose_filtered': ([0.32], 0, 'GRASP', 0),
+    's16_full_success': ([0.40, 0.35], 1, '', 0),
+    's17_ik_retry_success': ([0.40, 0.35, 0.32], 2, '', 1),
+    's18_ik_retry_exhausted': ([0.40, 0.35, 0.32, 0.335], 3, 'GRASP', 2),
+    's19_align_not_found': ([0.40], 0, 'ALIGN', 0),
+    's20_align_timeout': ([0.40], 0, 'ALIGN', 0),
+    's21_no_target_pose': ([0.40, 0.35], 0, 'GRASP', 0),
+    's22_grasp_miss': ([0.40, 0.35], 1, 'GRASP', 0),
+    's23_target_far': ([0.40, 0.35], 1, '', 0),
+    's24_target_pose_filtered': ([0.40, 0.35], 0, 'GRASP', 0),
+    's26_align_only': ([0.40, 0.35], 0, '', 0),
+    's27_observe_pose_aborted': ([], 0, 'OBSERVE_POSE', 0),
+    's28_observe_pose_timeout': ([], 0, 'OBSERVE_POSE', 0),
+    's29_observe_pose_server_missing': ([], 0, 'WAIT_READY', 0),
 }
 
-# mock_target_pose가 발행하는 물체 x (base_link). full.yaml 0.25, S23만 0.40 (전환 기준보다 멂)
+# mock_target_pose가 발행하는 물체 x (base_link). full.yaml 0.25, S23만 0.40
 TARGET_X = {name: 0.25 for name in FULL}
 TARGET_X['s23_target_far'] = 0.40
 
-# 정렬 중 Near→Pre-grasp 전환을 요청한 거리 (결과 기록 pregrasp_request_distance_m).
-# None = 요청 없음 → task_manager "not sent" 경고도 없어야 함, 값이 있으면 경고 정확히 한 번
-# (재정렬이 있어도 한 실행에 한 번). S21은 target_pose가 없어서 요청 없음
-PREGRASP_DISTANCE = {name: None for name in EXPECTED}
-PREGRASP_DISTANCE.update({name: 0.25 for name in FULL
-                          if name not in ('s21_no_target_pose', 's23_target_far',
-                                          's24_target_pose_filtered')})
-NOT_SENT_LOG = 'not sent: request interface not decided yet'
+# mock 관측 자세 서버가 받은 자세 순서 (interfaces.md 5.0). 재정렬은 자세를 바꾸지 않는다
+_ALL_POSES = ['near', 'far', 'near', 'pre_grasp']
+POSES = {name: _ALL_POSES for name in FULL}
+POSES.update({
+    's19_align_not_found': _ALL_POSES[:3],            # near 1차 정렬에서 실패
+    's20_align_timeout': _ALL_POSES[:3],
+    's27_observe_pose_aborted': ['near', 'far'],
+    's28_observe_pose_timeout': _ALL_POSES[:3],
+    's29_observe_pose_server_missing': [],
+})
+NO_OBSERVE_POSE_SERVER = ('s29_observe_pose_server_missing',)
 # 안전장치 필터(frame_id · NaN/inf · x <= 0)로 거른 target_pose: task_manager 경고 (5 s에 한 번)
 IGNORED_LOG = 'ignored target_pose:'
 FILTERED = ('s24_target_pose_filtered',)
@@ -123,7 +139,7 @@ SERVO_VX = 0.03   # mock_align_server가 정렬 중 /servoing/cmd_vel로 보내�
 MISSION_BASE = {'s12_goal_mode': os.path.join('mock', 'mission_goal_mode.yaml')}
 
 # mock_nav_server가 받아야 하는 이동 목표 (x, y, yaw). mock 차체 출발 위치는 common.yaml.
-# object 모드: 물체에서 0.47 m (= standoff_list[0] 0.32 + margin 0.15), approach_yaw 0.0 (interfaces.md 5.5)
+# object 모드: 물체에서 0.47 m (= near_standoff_m 0.40 + margin 0.07), approach_yaw 0.0 (interfaces.md 5.5)
 _D = 0.47
 _GOAL_DEFAULT = (1.40 - _D, 0.0, 0.0)    # 물체 (1.40, 0) → (0.93, 0, 0)
 _GOAL_GOAL_MODE = (1.0, 0.0, 0.0)  # S12: mission_goal_mode.yaml
@@ -139,6 +155,8 @@ NAV_GOAL.update({
     's12_goal_mode': _GOAL_GOAL_MODE,
     's4_not_ready': None,                                     # 목표 안 보냄
     's10_cmd_vel_conflict': None,
+    's27_observe_pose_aborted': None,
+    's29_observe_pose_server_missing': None,
     's13_object_diagonal': _approach((2.0, 1.0)),   # (1.53, 1.0, 0)
     's14_object_behind': _approach((0.0, -0.5)),    # (-0.47, -0.5, 0)
     's15_object_close': _approach((1.2, 0.0)),      # (0.73, 0, 0)
@@ -172,6 +190,9 @@ def generate_test_description(scenario):
         node('mock_grasp_server', {'goal_log_path': os.path.join(out_dir, 'grasp_goals.csv')}),
         node('mock_target_pose'),
     ] if scenario in FULL else []
+    if scenario in FULL and scenario not in NO_OBSERVE_POSE_SERVER:
+        full_mocks.append(node('mock_observe_pose_server',
+                               {'goal_log_path': os.path.join(out_dir, 'pose_goals.csv')}))
     return LaunchDescription(full_mocks + [
         node('mock_clock', use_sim_time=False),
         node('mock_lifecycle'),
@@ -220,7 +241,7 @@ class TestResult(unittest.TestCase):
 
     def test_state_sequence(self, out_dir, scenario):
         # /task_manager/state: 단계가 바뀔 때만, interfaces.md v0.14 이름으로, IDLE부터 빠짐없이.
-        # transient_local depth 17(state_qos.py)이라 recorder가 늦게 붙어도 지난 단계를 받는다
+        # transient_local depth 21(state_qos.py)이라 recorder가 늦게 붙어도 지난 단계를 받는다
         _, states, _ = _load(out_dir)
         got = [s for _, _, s in states]
         self.assertEqual(got, EXPECTED[scenario][5])
@@ -250,7 +271,8 @@ class TestResult(unittest.TestCase):
     def test_scenario_specific(self, out_dir, scenario):
         _, states, cmds = _load(out_dir)
         nonzero = [t for t, _, vx, wz in cmds if (vx, wz) != (0.0, 0.0)]
-        if scenario in ('s4_not_ready', 's8a_reject', 's10_cmd_vel_conflict'):
+        if scenario in ('s4_not_ready', 's8a_reject', 's10_cmd_vel_conflict',
+                        's27_observe_pose_aborted', 's29_observe_pose_server_missing'):
             self.assertEqual(nonzero, [])
         if scenario == 's7_cmd_stop':
             # mock이 1.5 s 뒤 /nav2/cmd_vel을 끊음 → 0.5 s 안에 0 (여유 0.3 s)
@@ -275,7 +297,7 @@ class TestResult(unittest.TestCase):
         self.assertAlmostEqual(dyaw, 0.0, delta=1e-3)
 
     def test_align_grasp(self, out_dir, scenario):
-        # S16~S22: mock이 받은 Align/Grasp 목표, 재정렬 기록, 단계별 /cmd_vel 입력
+        # 정렬 · 파지 시나리오: mock이 받은 Align/Grasp 목표, 재정렬 기록, 단계별 /cmd_vel 입력
         if scenario not in FULL:
             return
         standoffs, grasp_calls, stage, realign = FULL[scenario]
@@ -286,6 +308,9 @@ class TestResult(unittest.TestCase):
         for a, sd in zip(aligns, standoffs):
             self.assertAlmostEqual(float(a['standoff_m']), sd, delta=1e-9)
             self.assertAlmostEqual(float(a['timeout_sec']), 3.0, delta=1e-9)   # full.yaml
+            # object 모드: 모든 정렬에 물체 위치(map)와 반경 (interfaces.md 4.1)
+            self.assertEqual((a['expected_frame'], float(a['expected_x']), float(a['expected_y']),
+                              float(a['expected_radius_m'])), ('map', 1.40, 0.0, 0.08))
         self.assertEqual(len(aligns), len(standoffs))
         self.assertEqual(record['standoffs_used'], standoffs)
         self.assertEqual(record['realign_count'], realign)
@@ -310,20 +335,18 @@ class TestResult(unittest.TestCase):
                 align_windows.append((t, nxt[0]))
         servo = [vx for t, _, vx, _ in cmds
                  if any(a + 0.3 <= t <= b - 0.15 for a, b in align_windows)]
-        if scenario != 's20_align_timeout':
+        if standoffs and scenario != 's20_align_timeout':
             self.assertTrue(servo and all(abs(v - SERVO_VX) < 1e-6 for v in servo), servo[:5])
 
-    def test_pregrasp_request(self, proc_output, task_manager, out_dir, scenario):
-        # 결과 기록과 경고 로그가 같은 조건에서만 나오는지 (nav_only 시나리오 · 먼 물체 · 물체 없음은 0번)
+    def test_observe_poses(self, out_dir, scenario):
+        # mock 서버가 받은 자세 순서 = 결과 기록 = 기대값. nav_only 시나리오는 팔을 안 움직임
         record, _, _ = _load(out_dir)
-        expected = PREGRASP_DISTANCE[scenario]
-        got = record['pregrasp_request_distance_m']
-        if expected is None:
-            self.assertIsNone(got)
-        else:
-            self.assertAlmostEqual(got, expected, delta=1e-6)
-        text = ''.join(io.text.decode(errors='replace') for io in proc_output[task_manager])
-        self.assertEqual(text.count(NOT_SENT_LOG), 0 if expected is None else 1)
+        self.assertEqual(record['observe_poses'], POSES.get(scenario, []))
+        if scenario not in FULL or scenario in NO_OBSERVE_POSE_SERVER:
+            return
+        with open(os.path.join(out_dir, 'pose_goals.csv')) as f:
+            got = [r['pose_name'] for r in csv.DictReader(f)]
+        self.assertEqual(got, POSES[scenario])
 
     def test_target_pose_filter(self, proc_output, task_manager, scenario):
         # S24: 메시지가 노드에 실제로 와서 거른 것 (발행이 없는 S21과 구분). 그 밖의 시나리오는 거른 것 없음

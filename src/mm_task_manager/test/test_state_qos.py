@@ -81,9 +81,10 @@ def test_state_qos_is_transient_local():
 
 
 # ---- 한 실행에서 나올 수 있는 최대 상태 메시지 수 (재정렬 최대 + 시간 제한 취소) ----
-# 전환: IDLE → WAIT_READY → NAVIGATE → VERIFY_ARRIVAL → (ALIGN → GRASP) × (max_realign + 1)
+# 전환: IDLE → WAIT_READY → OBSERVE_POSE → NAVIGATE → VERIFY_ARRIVAL → OBSERVE_POSE → ALIGN → OBSERVE_POSE
+#       → (ALIGN → GRASP) × (max_realign + 1)
 #       → 마지막 GRASP 시간 제한 → CANCELING → FAILED.  되돌아가는 반복은 GRASP → ALIGN(재정렬)뿐
-#       → 최대 2 * max_realign + 8개 (기본 max_realign 2 → 12개)
+#       → 최대 2 * max_realign + 12개 (기본 max_realign 2 → 16개)
 
 def _max_run_published_states(max_realign=None):
     """상태머신을 최대 경로로 돌리며, 노드처럼 StateReporter로 바뀔 때만 모은 발행 목록."""
@@ -119,25 +120,26 @@ def _max_run_published_states(max_realign=None):
     return published
 
 
-def test_max_run_publishes_twelve_states_with_default_realign():
+def test_max_run_publishes_sixteen_states_with_default_realign():
     assert _max_run_published_states() == [
-        'IDLE', 'WAIT_READY', 'NAVIGATE', 'VERIFY_ARRIVAL',
+        'IDLE', 'WAIT_READY', 'OBSERVE_POSE', 'NAVIGATE', 'VERIFY_ARRIVAL',
+        'OBSERVE_POSE', 'ALIGN', 'OBSERVE_POSE',
         'ALIGN', 'GRASP', 'ALIGN', 'GRASP', 'ALIGN', 'GRASP',
         'CANCELING', 'FAILED']
 
 
 @pytest.mark.parametrize('max_realign', [0, 1, 2, 3, 4])
-def test_max_run_message_count_is_2r_plus_8(max_realign):
-    assert len(_max_run_published_states(max_realign)) == 2 * max_realign + 8
+def test_max_run_message_count_is_2r_plus_12(max_realign):
+    assert len(_max_run_published_states(max_realign)) == 2 * max_realign + 12
 
 
 def test_depth_covers_max_run_with_margin():
-    # 기본 설정(max_realign 2) 최대 12개 + 여유 5
+    # 기본 설정(max_realign 2) 최대 16개 + 여유 5
     assert STATE_QOS_DEPTH >= len(_max_run_published_states()) + 5
 
 
 def test_depth_ten_loses_idle_on_max_run(ctx):
-    # 예전 depth 10 (비교용): 최대 경로 12개면 늦은 구독자는 마지막 10개만 받아 IDLE · WAIT_READY를 잃는다
+    # 예전 depth 10 (비교용): 최대 경로 16개면 늦은 구독자는 마지막 10개만 받아 IDLE · WAIT_READY를 잃는다
     sent = _max_run_published_states()
     old = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     got = _late_subscriber_receives(ctx, old, old, sent, 10)

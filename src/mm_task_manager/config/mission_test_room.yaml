@@ -4,16 +4,17 @@ task_manager:
     use_sim_time: true
 
     # 미션: 이동 목표는 goal.{x,y,yaw}(직접 지정)와 object.{x,y}(물체 위치) 중 정확히 하나
-    # object.*면 물체에서 standoff_list[0] + nav_standoff_margin_m 떨어져 approach_yaw 방향으로
+    # object.*면 물체에서 near_standoff_m + nav_standoff_margin_m 떨어져 approach_yaw 방향으로
     # 물체를 바라보는 목표를 계산한다 (interfaces.md 5.5)
-    object.x: 1.40     # TODO: 물체 배치 정해지면 수정 (map 기준, m). 목표 (0.93, 0, 0) (= 1.40 - (0.32 + 0.15))
+    object.x: 1.40     # TODO: 물체 배치 정해지면 수정 (map 기준, m). 목표 (0.93, 0, 0) (= 1.40 - (0.40 + 0.07))
     object.y: 0.0
     target_class: block
-    nav_standoff_margin_m: 0.15   # standoff_m보다 0.15 m 멀리 (PR #1 D 의견 반영, 0.10에서 변경)
+    nav_standoff_margin_m: 0.07   # near_standoff_m보다 0.07 m 멀리 = 0.47 m (interfaces.md 5.5 v0.37)
     approach_yaw: 0.0             # 접근 yaw (rad, map). 0 고정: 카메라 회색 화면 회피 (interfaces.md 5.5, 2026-11-23 확정). 0이 아니라 0.0으로 (double 파라미터)
 
-    # project_interfaces(Align/Grasp) 생성 전에는 true: 도착 확인까지만 하고 끝냄
-    nav_only: true
+    # 실행 범위 (interfaces.md 5.0). 둘 다 false면 파지까지, 둘 다 true면 오류
+    nav_only: true               # 도착 확인까지만, 팔은 안 움직임
+    align_only: false            # pre_grasp 정렬까지만 (nav_only: false와 같이 쓴다)
 
     # 시작 확인
     ready_timeout_sec: 30.0
@@ -35,6 +36,8 @@ task_manager:
     clock_watchdog_sec: 3.0
 
     # 정렬 (D)
+    near_standoff_m: 0.40                   # near 자세 1차 정렬 거리 (interfaces.md 5.6)
+    expected_radius_m: 0.08                 # 물체 위치(object.*)에서 이 반경 안의 검출만 후보 (4.1)
     align_timeout_sec: 30.0                 # TODO(D): Align Goal의 timeout_sec 값
     align_margin_sec: 5.0
     align_sm_timeout_code: ALIGN_TIMEOUT    # 상태머신 쪽 시간 초과에도 이 코드 사용 (D 확인)
@@ -46,12 +49,12 @@ task_manager:
     target_pose_max_x_m: 2.0                # target_pose x 상한 (C 제안 1차값, 실측 후 조정)
     target_pose_max_jump_m: 0.1             # 직전에 통과한 target_pose x 대비 이만큼 이상 튀면 거름 (C 제안)
 
-    # 재정렬 (interfaces.md 5.2)
+    # pre_grasp 자세 2차 정렬 · 재정렬 (interfaces.md 5.2)
     max_realign: 2
-    standoff_list: [0.32, 0.32, 0.35]       # placeholder: 하한 0.32 m 이상(5.2), 정확한 조합 TBD, 인수인계 참고. 0.32 중복이라 시작 시 경고 1번
+    standoff_list: [0.35, 0.32, 0.335]      # 임시값: 첫 값 = 2차 정렬, 하한 0.32 m. 실제 파지 시험 뒤 다시 정함
 
     # 관측 자세
-    observe_pose_required: false            # B가 액션으로 처리 예정, 당분간 false
+    observe_pose_timeout_sec: 60.0          # 자세 하나당 제한 (임시값, 측정 약 5~17 s)
 
     # 종료: 끝나면 /cmd_vel 0을 이 시간(wall) 동안 보낸 뒤 노드 종료 (DiffDrive는 마지막 명령 0을 유지)
     final_zero_sec: 1.0

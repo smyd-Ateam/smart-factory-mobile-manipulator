@@ -2,10 +2,9 @@
 
 로직은 machine.TaskMachine에 있고, 이 노드는 ROS 연결만 한다:
 액션 · 서비스 호출, TF 조회, 타이머, /cmd_vel 선택 발행 (docs/interfaces.md 5.0).
-nav_only false면 도착 확인 뒤 /servoing/align(D) → /grasp/execute(B)까지 진행한다 (4장).
+nav_only false면 관측 자세(/arm/observe_pose, B)를 바꿔 가며 정렬(/servoing/align, D)을 두 번 하고
+파지(/grasp/execute, B)까지 진행한다 (4장, 5.0). align_only true면 2차 정렬에서 끝낸다.
 Grasp 목표의 target_pose는 /perception/target_pose(C) 중 정렬 뒤 찍힌 1 s 이내 값 (target_pose.py).
-정렬 중에는 같은 토픽의 물체 수평거리로 Near→Pre-grasp 전환을 판단한다 (pose_transition.py).
-전환 요청 방식은 D·B 확인 전이라 요청은 로그만 남긴다.
 """
 
 import datetime
@@ -14,7 +13,7 @@ import time
 
 from action_msgs.msg import GoalStatus
 from action_msgs.srv import CancelGoal as CancelGoalSrv
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import PointStamped, PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
 from project_interfaces.action import Align, Grasp
 from rclpy.action import ActionClient
@@ -32,7 +31,6 @@ from mm_task_manager import machine as sm
 from mm_task_manager.cmd_select import NAV, SERVO, CmdSelector, source_for
 from mm_task_manager.geometry import yaw_from_quaternion
 from mm_task_manager.mission import Mission, mission_from_dict
-from mm_task_manager.align_distance import target_distance_event
 from mm_task_manager.observe_pose_client import ObservePoseClient
 from mm_task_manager.result_log import append_jsonl, record_text, writable_problem
 from mm_task_manager.final_stop import FinalStop
@@ -107,7 +105,7 @@ class TaskManagerNode(Node):
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.class_pub = self.create_publisher(String, '/perception/target_class', latched)
-        # 현재 단계 이름 (interfaces.md v0.14 3장): 바뀔 때만 발행, transient_local depth 17 (state_qos.py)
+        # 현재 단계 이름 (interfaces.md v0.14 3장): 바뀔 때만 발행, transient_local depth 21 (state_qos.py)
         self.state_pub = self.create_publisher(String, '/task_manager/state', state_qos())
         self.state_reporter = StateReporter()
         self._report_state()
@@ -122,12 +120,10 @@ class TaskManagerNode(Node):
         self.lifecycle_pending = set()
         self.last_lifecycle_poll = -math.inf
 
-        # 액션 (interfaces.md 4장). goal_handles는 세 액션이 token으로 같이 씀
+        # 액션 (interfaces.md 4장). goal_handles는 네 액션이 token으로 같이 씀
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.align_client = ActionClient(self, Align, '/servoing/align')
         self.grasp_client = ActionClient(self, Grasp, '/grasp/execute')
-        # 관측 자세 이동 /arm/observe_pose: 제안 초안 (A), 인터페이스는 B 확인 후 확정 예정.
-        # 상태머신 흐름(Nav2 도착 → 관측 자세 → Align)에는 아직 연결하지 않음 (B 설계 후 연결)
         self.observe_pose_client = ObservePoseClient(self)
         self.goal_handles = {}
         self.cancel_requested = set()
@@ -165,7 +161,8 @@ class TaskManagerNode(Node):
             target = f'goal ({mission.goal_x}, {mission.goal_y}, {mission.goal_yaw})'
         self.get_logger().info(
             f'run {run_id}: {target}, '
-            f'target_class {mission.target_class}, nav_only {mission.nav_only}')
+            f'target_class {mission.target_class}, nav_only {mission.nav_only}, '
+            f'align_only {mission.align_only}')
 
     # ---- 시각 ----
 
@@ -214,7 +211,9 @@ class TaskManagerNode(Node):
                 nav_server_ready=self.nav_client.server_is_ready(),
                 map_odom_stamp=self._map_odom_stamp(),
                 cmd_vel_other_publishers=max(0, self.count_publishers('/cmd_vel') - 1),
-                robot_pose=self._map_base_pose()))
+                robot_pose=self._map_base_pose(),
+                align_server_ready=self.align_client.server_is_ready(),
+                observe_pose_server_ready=self.observe_pose_client.server_is_ready()))
         elif state == State.VERIFY_ARRIVAL:
             self._dispatch(sm.PoseSample(now=now, pose=self._map_base_pose(),
                                          map_odom_stamp=self._map_odom_stamp()))
@@ -298,12 +297,8 @@ class TaskManagerNode(Node):
             # 바로 보내지 않고, 정렬 뒤 찍힌 target_pose가 오면 보냄 (_check_grasp_request)
             self.grasp_request = GraspPoseRequest(cmd.token, self._now(), cmd.max_pose_age_sec)
             self._check_grasp_request(self._now())
-        elif isinstance(cmd, sm.RequestObservePose):
-            # TODO: PR #1 답변 대기 중 (D·B). 관측 자세 요청 액션이 확정되면 여기서 실제로 보낸다
-            self.get_logger().warn(
-                f'observe pose {cmd.pose_name} requested at {cmd.distance_m:.3f} m '
-                f'(< {self.mission.pregrasp_switch_distance_m:.2f} m), not sent: '
-                'request interface not decided yet')
+        elif isinstance(cmd, sm.SendObservePose):
+            self._send_observe_pose(cmd)
         elif isinstance(cmd, sm.CancelGoal):
             self._cancel(cmd.token)
         elif isinstance(cmd, sm.WriteRecord):
@@ -324,11 +319,26 @@ class TaskManagerNode(Node):
         self._send_goal(self.nav_client, goal, cmd.token, self._on_nav_result,
                         lambda t: sm.NavResult(now=self._now(), token=t, status=sm.NAV_REJECTED))
 
+    def _send_observe_pose(self, cmd):
+        token = cmd.token
+        self.observe_pose_client.send(
+            cmd.pose_name,
+            lambda success, code, detail: self._dispatch(sm.ObservePoseResult(
+                now=self._now(), token=token, success=success, error_code=code, detail=detail)),
+            on_accepted=lambda handle: self._register_handle(token, handle))
+
     def _send_align_goal(self, cmd):
         goal = Align.Goal(target_class=cmd.target_class, standoff_m=cmd.standoff_m,
                           timeout_sec=cmd.timeout_sec)
+        if cmd.expected_xy is not None:
+            # stamp는 0으로 둔다 (정렬 서버가 최신 TF로 한 번 변환, interfaces.md 4.1)
+            goal.expected_position = PointStamped()
+            goal.expected_position.header.frame_id = 'map'
+            goal.expected_position.point.x, goal.expected_position.point.y = cmd.expected_xy
+            goal.expected_radius_m = cmd.expected_radius_m
         self.get_logger().info(f'align goal #{cmd.token}: {cmd.target_class} '
-                               f'standoff {cmd.standoff_m:.3f} timeout {cmd.timeout_sec:.1f}')
+                               f'standoff {cmd.standoff_m:.3f} timeout {cmd.timeout_sec:.1f} '
+                               f'expected {cmd.expected_xy} radius {cmd.expected_radius_m:.3f}')
         self._send_goal(self.align_client, goal, cmd.token,
                         lambda t, f: self._on_task_result(sm.AlignResult, 'align', t, f),
                         lambda t: _rejected(sm.AlignResult, self._now(), t))
@@ -339,7 +349,7 @@ class TaskManagerNode(Node):
         reason = self.target_pose_filter.check(frame_id, p.x, p.y, p.z,
                                                stamp=_stamp_sec(msg.header.stamp))
         if reason is not None:
-            # 안전장치(C 제안): Grasp 목표 후보에도, 전환 거리 판단에도 안 씀. 어떤 필터인지 로그에 구분
+            # 안전장치(C 제안): Grasp 목표 후보로 안 씀. 어떤 필터인지 로그에 구분
             self.get_logger().warn(
                 f'ignored target_pose: {reason} frame {frame_id!r} ({p.x}, {p.y}, {p.z}) '
                 f'max_x {self.target_pose_filter.max_x} prev_x {self.target_pose_filter.prev_x} '
@@ -349,9 +359,6 @@ class TaskManagerNode(Node):
         self.latest_target_pose = msg
         if self.machine.state == State.GRASP:
             self._check_grasp_request(self._now())
-        ev = target_distance_event(self.machine.state, frame_id, p.x, p.y, p.z, self._now())
-        if ev is not None:
-            self._dispatch(ev)
 
     def _check_grasp_request(self, now):
         req = self.grasp_request
@@ -388,8 +395,11 @@ class TaskManagerNode(Node):
         if handle is None or not handle.accepted:
             self._dispatch(on_rejected(token))
             return
-        self.goal_handles[token] = handle
         handle.get_result_async().add_done_callback(lambda f, t=token: on_result(t, f))
+        self._register_handle(token, handle)
+
+    def _register_handle(self, token, handle):
+        self.goal_handles[token] = handle
         if token in self.cancel_requested:     # 수락 전에 취소 요청이 있었음
             self._cancel(token)
 

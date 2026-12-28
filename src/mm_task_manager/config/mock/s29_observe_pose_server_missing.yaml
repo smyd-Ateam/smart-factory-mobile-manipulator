@@ -1,0 +1,5 @@
+# S29 관측 자세 서버가 없음 (launch에서 mock_observe_pose_server를 띄우지 않음)
+# → NAV_NOT_READY / observe_pose_server_unavailable, 이동 목표 안 보냄
+task_manager:
+  ros__parameters:
+    ready_timeout_sec: 5.0

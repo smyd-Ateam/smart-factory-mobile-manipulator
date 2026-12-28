@@ -3,7 +3,6 @@ import os
 import pytest
 
 from mm_task_manager.mission import mission_from_dict
-from mm_task_manager.pose_transition import NEAR_TO_PREGRASP_THRESHOLD_M
 
 CONFIG = os.path.join(os.path.dirname(__file__), '..', 'config', 'mission_test_room.yaml')
 GOAL_MODE_CONFIG = os.path.join(os.path.dirname(__file__), '..', 'config', 'mock',
@@ -25,14 +24,18 @@ def test_defaults():
     assert m.cmd_rate_hz == 10.0
     assert m.cmd_input_timeout_sec == 0.5
     assert m.max_realign == 2
-    assert m.standoff_list == [0.32, 0.32, 0.35]   # 하한 0.32 이상 placeholder (5.2, 조합 TBD)
+    assert m.align_only is False
+    assert m.near_standoff_m == 0.40
+    assert m.standoff_list == [0.35, 0.32, 0.335]   # 임시값 (5.2), 첫 값 = pre_grasp 2차 정렬
+    assert m.expected_radius_m == 0.08
+    assert m.observe_pose_timeout_sec == 60.0
     assert m.align_sm_timeout_code == 'ALIGN_TIMEOUT'
     assert m.grasp_timeout_code == 'UNKNOWN'
     assert m.ready_min_wait_sec == 1.0
     assert m.final_zero_sec == 1.0
     assert m.target_pose_max_x_m == 2.0      # C 제안 1차값 (PR #1 2026-11-20)
     assert m.target_pose_max_jump_m == 0.1
-    assert len(warnings) == 1 and 'standoff_list' in warnings[0]   # placeholder [0.32, 0.32, 0.35] 중복 경고 (의도)
+    assert warnings == []
 
 
 @pytest.mark.parametrize('key', ['ready_min_wait_sec', 'final_zero_sec'])
@@ -86,7 +89,8 @@ def test_repeated_standoff_warns():
     'ready_timeout_sec', 'tf_max_age_sec', 'nav_timeout_sec', 'cancel_timeout_sec',
     'arrival_xy_tol', 'arrival_yaw_tol', 'cmd_rate_hz', 'cmd_input_timeout_sec',
     'clock_watchdog_sec', 'align_timeout_sec', 'grasp_timeout_sec', 'target_pose_max_age_sec',
-    'pregrasp_switch_distance_m', 'target_pose_max_x_m', 'target_pose_max_jump_m',
+    'near_standoff_m', 'expected_radius_m', 'observe_pose_timeout_sec',
+    'target_pose_max_x_m', 'target_pose_max_jump_m',
 ])
 def test_positive_values(key):
     with pytest.raises(ValueError, match=key):
@@ -99,7 +103,8 @@ POSITIVE_KEYS = [
     'ready_timeout_sec', 'nav_timeout_sec', 'align_timeout_sec', 'grasp_timeout_sec',
     'cancel_timeout_sec', 'clock_watchdog_sec', 'target_pose_max_age_sec', 'arrival_xy_tol',
     'arrival_yaw_tol', 'cmd_rate_hz', 'cmd_input_timeout_sec', 'tf_max_age_sec',
-    'pregrasp_switch_distance_m', 'target_pose_max_x_m', 'target_pose_max_jump_m',
+    'near_standoff_m', 'expected_radius_m', 'observe_pose_timeout_sec',
+    'target_pose_max_x_m', 'target_pose_max_jump_m',
 ]
 
 
@@ -171,10 +176,12 @@ def _load_config(path):
 
 def test_config_file_is_valid():
     m, warnings = mission_from_dict(_load_config(CONFIG))
-    assert m.standoff_list == [0.32, 0.32, 0.35]
+    assert m.standoff_list == [0.35, 0.32, 0.335]
+    assert (m.nav_only, m.align_only) == (True, False)
+    assert m.approach_distance == pytest.approx(0.47)
     assert m.nav_goal_mode == 'object'          # 물체 위치로 이동 목표 계산 (5.5)
     assert (m.object_x, m.object_y) == (1.40, 0.0)     # 목표 (0.93, 0, 0)
-    assert len(warnings) == 1 and 'standoff_list' in warnings[0]   # placeholder [0.32, 0.32, 0.35] 중복 경고 (의도)
+    assert warnings == []
 
 
 def test_goal_mode_config_file_is_valid():
@@ -242,24 +249,28 @@ def test_object_must_be_finite(key, value):
 
 def test_nav_standoff_margin():
     m, _ = mission_from_dict(object_params())
-    assert m.nav_standoff_margin_m == 0.15                       # PR #1 D 의견 (0.10 → 0.15)
-    assert m.approach_distance == pytest.approx(0.32 + 0.15)    # standoff_list[0] + 0.15
+    assert m.nav_standoff_margin_m == 0.07                       # interfaces.md 5.5 v0.37
+    assert m.approach_distance == pytest.approx(0.40 + 0.07)    # near_standoff_m + 0.07
     m, _ = mission_from_dict(object_params(nav_standoff_margin_m=0.20,
-                                           standoff_list=[0.30, 0.25, 0.35]))
+                                           near_standoff_m=0.30))
     assert m.approach_distance == pytest.approx(0.50)
     with pytest.raises(ValueError, match='nav_standoff_margin_m'):
         mission_from_dict(object_params(nav_standoff_margin_m=-0.01))
 
 
-def test_pregrasp_switch_distance_defaults_to_provisional_constant():
-    # 기본값은 pose_transition의 상수 한 곳에서 온다 (희선님 확정, PR #1 2026-11-17)
-    m, _ = mission_from_dict(base_params())
-    assert m.pregrasp_switch_distance_m == NEAR_TO_PREGRASP_THRESHOLD_M
+# ---- 실행 범위 (5.0) ----
+
+@pytest.mark.parametrize('nav_only, align_only', [(True, False), (False, True), (False, False)])
+def test_run_scope_combinations(nav_only, align_only):
+    m, _ = mission_from_dict(base_params(nav_only=nav_only, align_only=align_only))
+    assert (m.nav_only, m.align_only) == (nav_only, align_only)
 
 
-def test_pregrasp_switch_distance_can_be_overridden():
-    m, _ = mission_from_dict(base_params(pregrasp_switch_distance_m=0.4))
-    assert m.pregrasp_switch_distance_m == 0.4
+def test_nav_only_and_align_only_together_rejected():
+    with pytest.raises(ValueError, match='align_only'):
+        mission_from_dict(base_params(nav_only=True, align_only=True))
+    with pytest.raises(ValueError, match='align_only'):      # nav_only 기본값이 true
+        mission_from_dict(base_params(align_only=True))
 
 
 # ---- approach_yaw (object 모드 접근 방향, interfaces.md 5.5 2026-11-23 확정) ----

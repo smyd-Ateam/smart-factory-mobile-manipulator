@@ -5,7 +5,8 @@ results: 호출마다 결과 (리스트, 다 쓰면 마지막 값을 계속 사�
   hang      끝나지 않음 (취소는 받아들임)
   그 외     duration_sec 뒤 success false, error_code = 그 문자열 (예: OBJECT_NOT_FOUND)
 실행 중에는 /servoing/cmd_vel로 linear.x = servo_vx를 10 Hz 발행.
-받은 목표는 goal_log_path(CSV: call, target_class, standoff_m, timeout_sec)에 남긴다.
+받은 목표는 goal_log_path(CSV: call, target_class, standoff_m, timeout_sec, expected_position의
+frame_id · x · y, expected_radius_m)에 남긴다.
 시간은 wall time 기준.
 """
 
@@ -30,7 +31,8 @@ class MockAlignServer(Node):
         self.servo_vx = self.declare_parameter('servo_vx', 0.03).value
         self.cmd_pub = self.create_publisher(Twist, '/servoing/cmd_vel', 10)
         self.goal_log = _open_log(self.declare_parameter('goal_log_path', '').value,
-                                  'call,target_class,standoff_m,timeout_sec\n')
+                                  'call,target_class,standoff_m,timeout_sec,'
+                                  'expected_frame,expected_x,expected_y,expected_radius_m\n')
         self.calls = 0
         self.closing = False
         self.server = ActionServer(
@@ -46,8 +48,10 @@ class MockAlignServer(Node):
         self.get_logger().info(f'align #{self.calls}: {goal.target_class} '
                                f'standoff {goal.standoff_m:.3f} timeout {goal.timeout_sec:.1f}')
         if self.goal_log is not None:
+            e = goal.expected_position
             self.goal_log.write(f'{self.calls},{goal.target_class},{goal.standoff_m:.6f},'
-                                f'{goal.timeout_sec:.6f}\n')
+                                f'{goal.timeout_sec:.6f},{e.header.frame_id},{e.point.x:.6f},'
+                                f'{e.point.y:.6f},{goal.expected_radius_m:.6f}\n')
             self.goal_log.flush()
         return GoalResponse.ACCEPT
 

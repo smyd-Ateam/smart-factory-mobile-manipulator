@@ -1,5 +1,4 @@
-# S23 물체가 전환 기준보다 멂: 정렬 중 target_pose 0.40 m → Near→Pre-grasp 전환 요청 없음, 파지 성공 → SUCCEEDED
-# (전환 기준 pregrasp_switch_distance_m 0.35 m는 희선님 확정(PR #1, 2026-11-17). 값이 바뀌면 x도 기준보다 크게 맞출 것)
+# S23 target_pose가 0.40 m: 관측 자세 순서는 물체 거리와 무관하게 S16과 같고, 받은 값이 그대로 Grasp로 감 → SUCCEEDED
 mock_target_pose:
   ros__parameters:
     x: 0.40

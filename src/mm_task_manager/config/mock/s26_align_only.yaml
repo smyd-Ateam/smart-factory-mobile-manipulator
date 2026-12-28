@@ -1,0 +1,4 @@
+# S26 정렬까지만: near 0.40 → pre_grasp 0.35 정렬 뒤 SUCCEEDED, Grasp 목표 안 보냄 (interfaces.md 5.0)
+task_manager:
+  ros__parameters:
+    align_only: true

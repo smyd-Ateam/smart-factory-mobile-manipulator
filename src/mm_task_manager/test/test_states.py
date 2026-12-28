@@ -1,8 +1,8 @@
 from mm_task_manager.states import State, StateReporter
 
-# interfaces.md v0.14 3장 /task_manager/state 단계 이름
-DOC_NAMES = ['IDLE', 'WAIT_READY', 'NAVIGATE', 'VERIFY_ARRIVAL', 'ALIGN', 'GRASP',
-             'CANCELING', 'SUCCEEDED', 'FAILED']
+# interfaces.md v0.37 3장 /task_manager/state 단계 이름
+DOC_NAMES = ['IDLE', 'WAIT_READY', 'OBSERVE_POSE', 'NAVIGATE', 'VERIFY_ARRIVAL', 'ALIGN',
+             'GRASP', 'CANCELING', 'SUCCEEDED', 'FAILED']
 
 
 def test_state_names_match_interfaces_doc():

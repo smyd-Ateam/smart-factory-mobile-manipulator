@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 
 from mm_task_manager import codes
-from mm_task_manager.pose_transition import NEAR_TO_PREGRASP_THRESHOLD_M
 
 
 @dataclass
@@ -19,15 +18,17 @@ class Mission:
     goal_yaw: Optional[float] = None
     object_x: Optional[float] = None
     object_y: Optional[float] = None
-    # 이동 거리 = standoff_list[0] + 이 값 (5.5). 0.10 → 0.15: 도착 오차(최대 0.126 m)가 물체 쪽으로
-    # 생겨도 차체 앞면과 물체 사이 약 6 cm 남도록 (PR #1 D 의견)
-    nav_standoff_margin_m: float = 0.15
+    # 이동 거리 = near_standoff_m + 이 값 = 0.47 m (interfaces.md 5.5 v0.37). near 화면에 물체가 다 들어오는 거리
+    nav_standoff_margin_m: float = 0.07
     # object 모드 접근 방향 (map 기준 yaw, rad). 이동 목표 yaw = approach_yaw, 물체는 그 정면.
     # 0.0: 이 VM(ogre2+CPU 렌더링)의 카메라 회색 화면 버그(세계 yaw ±11° 밖) 회피. 4개 물체 반복 검증 후 확정
     # (interfaces.md 5.5, 2026-11-23). yaw_goal_tolerance 0.125 rad 이하 유지 전제. 범위는 geometry.wrap_angle이 정리
     approach_yaw: float = 0.0
 
+    # 실행 범위 (5.0). nav_only: 도착 확인까지, 팔 안 움직임. align_only: pre_grasp 정렬까지, 파지 안 함.
+    # 둘 다 false면 파지까지, 둘 다 true면 오류
     nav_only: bool = True
+    align_only: bool = False
 
     ready_timeout_sec: float = 30.0
     ready_min_wait_sec: float = 1.0       # DDS discovery 대기 (다른 /cmd_vel 발행자 확인)
@@ -47,6 +48,9 @@ class Mission:
     align_timeout_sec: float = 30.0       # TODO(D)
     align_margin_sec: float = 5.0
     align_sm_timeout_code: str = codes.ALIGN_TIMEOUT   # TODO(팀)
+    near_standoff_m: float = 0.40         # near 자세 1차 정렬 거리 (5.6)
+    # Align의 expected_radius_m (4.1). object 모드에서만 물체 위치와 함께 보냄
+    expected_radius_m: float = 0.08
 
     grasp_timeout_sec: float = 60.0       # TODO(B)
     grasp_timeout_code: str = codes.UNKNOWN            # TODO(B)
@@ -57,14 +61,12 @@ class Mission:
     target_pose_max_jump_m: float = 0.1
 
     max_realign: int = 2
-    # 재정렬 시도별 standoff_m (5.2). 하한 0.32 m 이상 확정(2026-11-21~22, 이전 0.25/0.22/0.28은 하한 미달로 무효).
-    # 지금 값은 placeholder: 정확한 조합 TBD, 인수인계 참고. 0.32가 두 번이라 시작할 때 중복 경고가 1번 나옴(의도)
-    standoff_list: List[float] = field(default_factory=lambda: [0.32, 0.32, 0.35])
+    # pre_grasp 자세 정렬의 시도별 standoff_m (5.2): 첫 값 = 2차 정렬, 나머지 = 재정렬. 하한 0.32 m.
+    # 임시값: 실제 파지 시험 뒤 B · D와 다시 정함
+    standoff_list: List[float] = field(default_factory=lambda: [0.35, 0.32, 0.335])
 
-    observe_pose_required: bool = False   # TODO(B, C)
-    # 정렬 중 Near→Pre-grasp 전환 거리 (m, 물체 수평거리). 0.35m 희선님 확정(PR #1, 2026-11-17).
-    # 값은 pose_transition.NEAR_TO_PREGRASP_THRESHOLD_M 한 곳에서 관리
-    pregrasp_switch_distance_m: float = NEAR_TO_PREGRASP_THRESHOLD_M
+    # 관측 자세 전환 제한 시간, 자세 하나당 (5.5). 임시값: 측정 약 5~17 s
+    observe_pose_timeout_sec: float = 60.0
 
     result_log_path: str = '~/.ros/mm_task_manager/results.jsonl'
 
@@ -75,7 +77,7 @@ class Mission:
     @property
     def approach_distance(self):
         """object 모드에서 물체 ~ 이동 목표 거리 (base_link 원점 기준)."""
-        return self.standoff_list[0] + self.nav_standoff_margin_m
+        return self.near_standoff_m + self.nav_standoff_margin_m
 
 
 # 파라미터 이름 → Mission 필드 이름 (점이 들어간 이름만)
@@ -90,14 +92,14 @@ _FLOAT_FIELDS = ('goal_x', 'goal_y', 'goal_yaw', 'object_x', 'object_y', 'nav_st
                  'nav_timeout_sec', 'cancel_timeout_sec', 'settle_sec', 'arrival_xy_tol',
                  'arrival_yaw_tol', 'cmd_rate_hz', 'cmd_input_timeout_sec',
                  'clock_watchdog_sec', 'align_timeout_sec', 'align_margin_sec',
-                 'grasp_timeout_sec', 'target_pose_max_age_sec', 'pregrasp_switch_distance_m',
-                 'target_pose_max_x_m', 'target_pose_max_jump_m')
+                 'grasp_timeout_sec', 'target_pose_max_age_sec', 'near_standoff_m',
+                 'expected_radius_m', 'observe_pose_timeout_sec', 'target_pose_max_x_m', 'target_pose_max_jump_m')
 
 _POSITIVE_FIELDS = ('ready_timeout_sec', 'tf_max_age_sec', 'nav_timeout_sec',
                     'cancel_timeout_sec', 'arrival_xy_tol', 'arrival_yaw_tol', 'cmd_rate_hz',
                     'cmd_input_timeout_sec', 'clock_watchdog_sec', 'align_timeout_sec',
-                    'grasp_timeout_sec', 'target_pose_max_age_sec', 'pregrasp_switch_distance_m',
-                    'target_pose_max_x_m', 'target_pose_max_jump_m')
+                    'grasp_timeout_sec', 'target_pose_max_age_sec', 'near_standoff_m',
+                    'expected_radius_m', 'observe_pose_timeout_sec', 'target_pose_max_x_m', 'target_pose_max_jump_m')
 
 _NON_NEGATIVE_FIELDS = ('settle_sec', 'align_margin_sec', 'ready_min_wait_sec', 'final_zero_sec',
                         'nav_standoff_margin_m')
@@ -171,6 +173,8 @@ def _validate(m, group):
             raise ValueError(f'{f} must be a finite number (got {getattr(m, f)})')
         if getattr(m, f) < 0.0:
             raise ValueError(f'{f} must be >= 0 (got {getattr(m, f)})')
+    if m.nav_only and m.align_only:
+        raise ValueError('nav_only and align_only cannot both be true')
     if m.max_realign < 0:
         raise ValueError(f'max_realign must be >= 0 (got {m.max_realign})')
     if len(m.standoff_list) != m.max_realign + 1:

@@ -1,7 +1,7 @@
-"""관측 자세 액션 클라이언트 (제안 초안, B 확인 전) + mock 서버 단독 시험.
+"""관측 자세 액션 클라이언트 + mock 서버 단독 시험.
 
 ObservePoseClient가 /arm/observe_pose로 pose_name을 보내고, mock_observe_pose_server가
-duration_sec(0.5 s) 뒤 success를 돌려주는지 확인한다. 상태머신 흐름에는 아직 연결하지 않았다.
+duration_sec(0.5 s) 뒤 결과를 돌려주는지, 실패 · 취소가 어떻게 전달되는지 확인한다.
 자세 이름은 far, near, pre_grasp (interfaces.md 5.6). mock은 그 밖의 이름을 거부한다.
 ROS가 필요하다 (source install/setup.bash).
 """
@@ -30,6 +30,7 @@ def ros():
     ex.add_node(node)
     spin = threading.Thread(target=ex.spin, daemon=True)
     spin.start()
+    client.mock = server
     yield client
     server.closing = True
     ex.shutdown()
@@ -77,3 +78,24 @@ def test_result_comes_after_mock_delay(ros):
     # mock은 duration_sec(기본 0.5 s) 뒤에 결과를 준다
     got = _send(ros, 'far')
     assert 0.4 <= got['elapsed'] < 3.0
+
+
+def test_server_failure_is_aborted(ros):
+    ros.mock.results = ['UNKNOWN']
+    got = _send(ros, 'near')
+    assert (got['success'], got['error_code'], got['detail']) == (
+        False, codes.UNKNOWN, codes.ABORTED)
+
+
+def test_cancel_with_handle_from_on_accepted(ros):
+    ros.mock.results = ['hang']
+    assert ros.wait_for_server(timeout_sec=5.0)
+    done, got = threading.Event(), []
+
+    def on_done(*result):
+        got.append(result)
+        done.set()
+
+    ros.send('near', on_done, on_accepted=lambda handle: handle.cancel_goal_async())
+    assert done.wait(5.0), '취소 결과가 오지 않음'
+    assert got[0][0] is False and got[0][2] == codes.CANCELED

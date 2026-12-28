@@ -1,0 +1,4 @@
+# S28 도착 뒤 near 전환이 안 끝남 → 3.0 s 뒤 취소 → UNKNOWN / timeout, 정렬 안 함
+mock_observe_pose_server:
+  ros__parameters:
+    results: ['success', 'success', 'hang']

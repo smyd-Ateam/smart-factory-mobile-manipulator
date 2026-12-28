@@ -4,6 +4,7 @@ from enum import Enum
 class State(Enum):
     IDLE = 'IDLE'
     WAIT_READY = 'WAIT_READY'
+    OBSERVE_POSE = 'OBSERVE_POSE'      # 관측 자세 전환 중 (interfaces.md 5.6)
     NAVIGATE = 'NAVIGATE'
     VERIFY_ARRIVAL = 'VERIFY_ARRIVAL'
     ALIGN = 'ALIGN'
