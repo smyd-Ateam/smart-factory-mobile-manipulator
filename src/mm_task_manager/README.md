@@ -79,6 +79,7 @@ mock 결과: `<out_dir>/<scenario>.jsonl` (상태머신 결과), `<out_dir>/<sce
 | `s29_observe_pose_server_missing` | 관측 자세 서버 없음 | `NAV_NOT_READY` / `observe_pose_server_unavailable`, 이동 목표 안 보냄 |
 | `s30_object_too_close` | 목표를 지나 물체 쪽으로 계속 감 (0.25 m/s) | 물체까지 0.38 m 안에서 멈추고 취소 → `NAV_FAILED` / `object_too_close` |
 | `s31_overshoot` | goal 모드에서 목표를 지나 계속 감 | 목표에서 0.30 m 넘게 멀어지면 멈추고 취소 → `NAV_FAILED` / `overshoot` |
+| `s32_is_active_response_lost` | `is_active` 첫 응답이 사라짐 | 2.0 s 뒤 다시 물어서 `SUCCEEDED` |
 
 S1~S11은 기본 미션(object 모드, 물체 (1.40, 0))으로 돌고, 목표는 (0.93, 0, 0)이다 (이동 거리 0.40 + 0.07). mock 차체는 (1.0, 0)에 있어 도착 허용 오차(0.15 m) 안이다.
 
@@ -110,7 +111,7 @@ mock 노드: `mock_clock`(`/clock`), `mock_lifecycle`(`is_active`), `mock_tf`(TF
 |---|---|
 | 구독 | `/nav2/cmd_vel`, `/servoing/cmd_vel`, `/perception/target_pose` (`geometry_msgs/msg/PoseStamped`, `base_link`), `/clock`, TF (`map→odom`, `map→base_link`) |
 | 발행 | `/cmd_vel` (10 Hz, 선택한 입력 또는 0), `/perception/target_class` (`transient_local`), `/task_manager/state` (`std_msgs/msg/String`, 현재 단계 이름, 바뀔 때만 발행, `transient_local`, interfaces.md 3장) |
-| 서비스 클라이언트 | `/lifecycle_manager_localization/is_active`, `/lifecycle_manager_navigation/is_active` |
+| 서비스 클라이언트 | `/lifecycle_manager_localization/is_active`, `/lifecycle_manager_navigation/is_active` (1 s마다, 2 s 동안 응답이 없으면 다시 물음) |
 | 액션 클라이언트 | `/navigate_to_pose`, `/arm/observe_pose` (`project_interfaces/action/ObservePose`), `/servoing/align` (`project_interfaces/action/Align`), `/grasp/execute` (`project_interfaces/action/Grasp`) |
 
 - 정렬 · 파지 (`nav_only: false`): near 자세에서 `near_standoff_m`으로 1차 `Align`, pre_grasp 자세에서 `standoff_list` 첫 값으로 2차 `Align` → 성공하면 `Grasp`. `IK_FAILED`면 pre_grasp 자세 그대로 `max_realign`까지 `standoff_list`의 다음 값으로 다시 정렬한다 (interfaces.md 5.2). `timeout_sec` = `align_timeout_sec`
@@ -164,7 +165,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q test --ignore=test/launch
 
 `~/.local`에 pytest를 따로 설치한 환경에서는 ROS의 `launch_testing` 플러그인과 충돌하므로 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`을 붙인다 (`visual_servoing` README 참고). `test/launch`는 launch_testing 플러그인이 있어야 하므로 제외한다. `test/test_observe_pose_client.py`는 클라이언트와 mock 서버를 실제로 띄우므로 ROS 환경(`source install/setup.bash`, `project_interfaces` 빌드)이 필요하다.
 
-mock 시나리오 S1~S31 자동 시험 (launch_testing):
+mock 시나리오 S1~S32 자동 시험 (launch_testing):
 
 ```bash
 PYTHONNOUSERSITE=1 colcon test --packages-select mm_task_manager

@@ -1,0 +1,5 @@
+# S32 is_active 응답이 사라짐 (2026-12-29 시뮬에서 1회): 서비스마다 첫 요청에는 답하지 않음
+# → 2.0 s 뒤 다시 물어서 정상으로 끝남
+mock_lifecycle:
+  ros__parameters:
+    drop_responses: 1

@@ -30,6 +30,7 @@ from mm_task_manager import codes
 from mm_task_manager import machine as sm
 from mm_task_manager.cmd_select import NAV, SERVO, CmdSelector, source_for
 from mm_task_manager.geometry import yaw_from_quaternion
+from mm_task_manager.lifecycle_query import LifecycleQuery
 from mm_task_manager.mission import Mission, mission_from_dict
 from mm_task_manager.observe_pose_client import ObservePoseClient
 from mm_task_manager.result_log import append_jsonl, record_text, writable_problem
@@ -116,9 +117,7 @@ class TaskManagerNode(Node):
 
         # 시작 확인
         self.lifecycle_clients = {s: self.create_client(Trigger, s) for s in LIFECYCLE_SERVICES}
-        self.lifecycle_active = {s: None for s in LIFECYCLE_SERVICES}
-        self.lifecycle_pending = set()
-        self.last_lifecycle_poll = -math.inf
+        self.lifecycle = {s: LifecycleQuery() for s in LIFECYCLE_SERVICES}
 
         # 액션 (interfaces.md 4장). goal_handles는 네 액션이 token으로 같이 씀
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
@@ -206,8 +205,8 @@ class TaskManagerNode(Node):
             self._poll_lifecycle(now)
             self._dispatch(sm.ReadyStatus(
                 now=now,
-                localization_active=self.lifecycle_active[LIFECYCLE_SERVICES[0]],
-                navigation_active=self.lifecycle_active[LIFECYCLE_SERVICES[1]],
+                localization_active=self.lifecycle[LIFECYCLE_SERVICES[0]].active,
+                navigation_active=self.lifecycle[LIFECYCLE_SERVICES[1]].active,
                 nav_server_ready=self.nav_client.server_is_ready(),
                 map_odom_stamp=self._map_odom_stamp(),
                 cmd_vel_other_publishers=max(0, self.count_publishers('/cmd_vel') - 1),
@@ -233,20 +232,19 @@ class TaskManagerNode(Node):
         self.cmd_pub.publish(cmd if cmd is not None else Twist())
 
     def _poll_lifecycle(self, now):
-        if now - self.last_lifecycle_poll < 1.0:
-            return
-        self.last_lifecycle_poll = now
         for name, client in self.lifecycle_clients.items():
-            if name in self.lifecycle_pending or not client.service_is_ready():
+            query = self.lifecycle[name]
+            if not query.due(now) or not client.service_is_ready():
                 continue
-            self.lifecycle_pending.add(name)
+            if query.waiting:
+                self.get_logger().warn(f'no response from {name}, asking again')
+            number = query.sent(now)
             future = client.call_async(Trigger.Request())
-            future.add_done_callback(lambda f, n=name: self._on_lifecycle(n, f))
+            future.add_done_callback(lambda f, q=query, n=number: self._on_lifecycle(q, n, f))
 
-    def _on_lifecycle(self, name, future):
-        self.lifecycle_pending.discard(name)
+    def _on_lifecycle(self, query, number, future):
         result = future.result()
-        self.lifecycle_active[name] = bool(result.success) if result is not None else None
+        query.answer(number, bool(result.success) if result is not None else None)
 
     # ---- TF ----
 

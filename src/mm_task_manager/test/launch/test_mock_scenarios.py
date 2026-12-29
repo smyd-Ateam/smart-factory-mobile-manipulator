@@ -1,4 +1,4 @@
-"""mock 시나리오 S1~S31 자동 시험 (launch_testing).
+"""mock 시나리오 S1~S32 자동 시험 (launch_testing).
 
 colcon test로 실행한다 (README 참고). 시나리오마다 mock 노드와 task_manager를 띄우고,
 task_manager가 스스로 끝나기를 SCENARIO_TIMEOUT_SEC까지만 기다린다 (멈춘 시나리오가 전체를 막지 않게).
@@ -95,6 +95,7 @@ EXPECTED = {
     's30_object_too_close': ('FAILED', 'NAV_FAILED', 'object_too_close', False, False,
                              TIMEOUT_FAIL),
     's31_overshoot': ('FAILED', 'NAV_FAILED', 'overshoot', False, False, TIMEOUT_FAIL),
+    's32_is_active_response_lost': ('SUCCEEDED', '', '', False, False, OK),
 }
 
 # 주행 중 확인: mock 차체(/cmd_vel을 따라 움직임)가 실제로 멈춘 x 범위. 아래는 걸리는 위치, 위는 여유 0.10 m.
@@ -397,6 +398,15 @@ class TestResult(unittest.TestCase):
         low, high = STOP_X[scenario]
         self.assertGreater(stops[0], low)
         self.assertLess(stops[0], high)
+
+    def test_lifecycle_retry(self, proc_output, task_manager, out_dir, scenario):
+        # S32: 두 서비스 모두 첫 응답이 사라져서 한 번씩 다시 물음. 그 밖에는 다시 묻지 않음
+        text = ''.join(io.text.decode(errors='replace') for io in proc_output[task_manager])
+        lost = scenario == 's32_is_active_response_lost'
+        self.assertEqual(text.count('asking again'), 2 if lost else 0)
+        if lost:
+            record, _, _ = _load(out_dir)
+            self.assertGreaterEqual(record['stage_durations']['WAIT_READY'], 2.0)
 
     def test_nav_goal_mode(self, out_dir, scenario):
         record, _, _ = _load(out_dir)
