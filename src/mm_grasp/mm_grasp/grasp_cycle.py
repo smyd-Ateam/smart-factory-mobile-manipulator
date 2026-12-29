@@ -91,50 +91,158 @@ def read(args,pat):
     raise RuntimeError(("read failed",args))
 
 def control(k):
-    s = sp.check_output([
-        "ign","service",
-        "-s",W+"/control",
-        "--reqtype","ignition.msgs.WorldControl",
-        "--reptype","ignition.msgs.Boolean",
-        "--timeout","6000",
-        "--req",f"pause: true multi_step: {k}"
-    ],text=True,timeout=12)
 
-    need("data: true" in s,"pause/step failed")
+    req = "pause: true" + (
+        f" multi_step: {k}" if k else ""
+    )
+
+    try:
+
+        r = sp.run([
+            "ign", "service",
+            "-s", W + "/control",
+            "--reqtype",
+            "ignition.msgs.WorldControl",
+            "--reptype",
+            "ignition.msgs.Boolean",
+            "--timeout", "6000",
+            "--req", req
+        ],
+            text=True,
+            capture_output=True,
+            timeout=12
+        )
+
+    except sp.TimeoutExpired:
+
+        if not k:
+            raise
+
+        print(
+            "ACK TIMEOUT | process | NO RESEND",
+            k
+        )
+
+        return False
+
+    msg = (
+        r.stdout + "\n" + r.stderr
+    ).strip()
+
+    if k and msg == "Service call timed out":
+
+        print(
+            "ACK TIMEOUT | service | NO RESEND",
+            k
+        )
+
+        return False
+
+    need(
+        r.returncode == 0
+        and r.stdout.strip() == "data: true",
+        (
+            "Control rejected or unknown",
+            k,
+            r.returncode,
+            msg[:200]
+        )
+    )
+
+    return True
+
 
 def paused(target=None):
-    end = time.monotonic()+(300 if target else 10)
 
-    while time.monotonic()<end:
+    end = time.monotonic() + (
+        60 if target is not None else 10
+    )
+
+    last = i if target is not None else None
+
+    while time.monotonic() < end:
+
         s = read([
-            "topic","-e",
-            "-t",W+"/stats",
-            "-n","1"
-        ],r"iterations:\s*\d+")
+            "topic", "-e",
+            "-t", W + "/stats",
+            "-n", "1"
+        ], r"iterations:\s*\d+")
 
-        j = int(re.search(
-            r"iterations:\s*(\d+)",s
-        )[1])
+        j = int(
+            re.search(
+                r"iterations:\s*(\d+)",
+                s
+            )[1]
+        )
+
+        if target is not None:
+
+            need(
+                last <= j <= target,
+                (
+                    "Clock mismatch",
+                    last,
+                    j,
+                    target
+                )
+            )
+
+        last = j
+
+        if time.monotonic() >= end:
+            break
 
         if (
             "paused: true" in s
-            and (target is None or j==target)
+            and (
+                target is None
+                or j == target
+            )
         ):
             return j
 
-        need(
-            target is None or j<=target,
-            "world advanced"
-        )
         time.sleep(.2)
 
-    raise RuntimeError("check Gazebo Pause")
+    raise RuntimeError((
+        "Pause not verified",
+        last,
+        target
+    ))
+
 
 def step(k):
+
     global i
-    need(paused()==i,"world changed")
-    control(k)
-    i = paused(i+k)
+
+    need(
+        k > 0 and paused() == i,
+        "World changed"
+    )
+
+    target = i + k
+
+    ack = control(k)
+
+    paused(target)
+
+    if not ack:
+
+        time.sleep(.25)
+
+        need(
+            paused() == target,
+            "Unstable after timeout"
+        )
+
+        print(
+            "STEP VERIFIED BY STATS",
+            i,
+            "->",
+            target
+        )
+
+    i = target
+
 
 def pose(s):
     m = re.search(
@@ -1430,9 +1538,37 @@ OK = {
 }
 
 
-def world():
+def _wait_for_graph():
+    stable = 0
 
-    out = sub.check_output([
+    for _ in range(40):
+
+        counts = (
+            n.get_node_names().count("gz_ros2_control"),
+            n.count_publishers("/clock"),
+            n.count_publishers("/joint_states"),
+        )
+
+        stable = (
+            stable + 1
+            if counts == (1, 1, 1)
+            else 0
+        )
+
+        if stable >= 4:
+            return
+
+        time.sleep(0.5)
+
+    raise RuntimeError((
+        "ROS discovery not stable",
+        counts
+    ))
+
+
+def _world_reply():
+
+    cmd = [
         "ign", "service",
         "-s", "/world/test_room/generate_world_sdf",
         "--reqtype", "ignition.msgs.SdfGeneratorConfig",
@@ -1440,12 +1576,72 @@ def world():
         "--timeout", "10000",
         "--req",
         "global_entity_gen_config { expand_include_tags { data: true } }"
-    ], text=True, timeout=16)
+    ]
 
-    line = next(
-        s for s in out.splitlines()
-        if s.strip().startswith("data:")
+    for attempt in range(1, 4):
+
+        try:
+
+            r = sub.run(
+                cmd,
+                text=True,
+                capture_output=True,
+                timeout=16
+            )
+
+        except sub.TimeoutExpired:
+
+            reason = "process timeout"
+
+        else:
+
+            msg = (
+                r.stdout + " " + r.stderr
+            ).strip()
+
+            if (
+                "Service call timed out" in msg
+                or not msg
+            ):
+
+                reason = "timeout or empty reply"
+
+            else:
+
+                need(
+                    r.returncode == 0,
+                    ("SDF service error", msg[:160])
+                )
+
+                rows = [
+                    x for x in r.stdout.splitlines()
+                    if x.strip().startswith("data:")
+                ]
+
+                need(
+                    len(rows) == 1,
+                    "Invalid world SDF reply"
+                )
+
+                return rows[0]
+
+        print(
+            "WORLD READ FAILED",
+            attempt,
+            reason
+        )
+
+        if attempt < 3:
+            time.sleep(attempt)
+
+    raise RuntimeError(
+        "World SDF unavailable after 3 reads"
     )
+
+
+def world():
+
+    line = _world_reply()
 
     w = xml.fromstring(
         ast.literal_eval(
@@ -2143,6 +2339,7 @@ def run_cycle(execute):
         "Action servers unavailable"
     )
 
+    _wait_for_graph()
     exists = world()
 
     need(
