@@ -15,7 +15,10 @@ setup(
     install_requires=["setuptools"],
     zip_safe=True,
     maintainer="C (perception)",
-    description="YOLO part detector node",
+    description="YOLO part detector and target pose nodes",
     license="TODO",
-    entry_points={"console_scripts": ["yolo_detector = mm_perception.yolo_detector:main"]},
+    entry_points={"console_scripts": [
+        "yolo_detector = mm_perception.yolo_detector:main",
+        "target_pose_node = mm_perception.target_pose_node:main",
+    ]},
 )
