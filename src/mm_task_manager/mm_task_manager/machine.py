@@ -10,6 +10,7 @@ from typing import Optional, Tuple
 
 from mm_task_manager import codes
 from mm_task_manager.geometry import approach_goal, arrival_error, arrival_ok, tf_fresh
+from mm_task_manager.nav_guard import NavGuard
 from mm_task_manager.retry import REALIGN, after_grasp_failure, standoff_for
 from mm_task_manager.states import TERMINAL_STATES, State
 
@@ -192,6 +193,7 @@ class TaskMachine:
         self._object_mode = mission.nav_goal_mode == 'object'
         self._nav_goal = None if self._object_mode else (
             mission.goal_x, mission.goal_y, mission.goal_yaw)
+        self.nav_guard = None               # 주행 중 확인 (5.5), 이동 목표를 보낼 때 만듦
         self._state_entered = None
         self._durations = {}
 
@@ -264,6 +266,11 @@ class TaskMachine:
             detail = _NAV_FAIL_DETAIL.get(ev.status, codes.UNKNOWN)
             return self._finish(State.FAILED, ev.now, codes.NAV_FAILED, detail,
                                 failed_stage=State.NAVIGATE)
+        if isinstance(ev, PoseSample):
+            detail = self.nav_guard.check(ev.pose)
+            if detail is not None:
+                return self._start_cancel(ev.now, codes.NAV_FAILED, State.NAVIGATE, detail)
+            return []
         if isinstance(ev, Tick) and ev.now > self._deadline:
             return self._start_cancel(ev.now, codes.NAV_FAILED, State.NAVIGATE)
         return []
@@ -383,6 +390,8 @@ class TaskMachine:
         self._enter(State.NAVIGATE, now)
         self._deadline = now + self.m.nav_timeout_sec
         x, y, yaw = self._nav_goal
+        self.nav_guard = NavGuard(
+            self.m, (x, y), (self.m.object_x, self.m.object_y) if self._object_mode else None)
         return [SendNavGoal(token=self._new_token(), x=x, y=y, yaw=yaw)]
 
     def _send_align(self, now):
@@ -405,8 +414,8 @@ class TaskMachine:
         return [SendGraspGoal(token=self._new_token(), target_class=self.m.target_class,
                               max_pose_age_sec=self.m.target_pose_max_age_sec)]
 
-    def _start_cancel(self, now, error_code, stage):
-        self._pending = _PendingFailure(error_code, codes.TIMEOUT, stage)
+    def _start_cancel(self, now, error_code, stage, detail=codes.TIMEOUT):
+        self._pending = _PendingFailure(error_code, detail, stage)
         self._enter(State.CANCELING, now)
         self._deadline = now + self.m.cancel_timeout_sec
         return [CancelGoal(token=self._active_token)]

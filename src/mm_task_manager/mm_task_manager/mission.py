@@ -41,6 +41,14 @@ class Mission:
     arrival_xy_tol: float = 0.15
     arrival_yaw_tol: float = 0.35
 
+    # 주행 중 확인 (5.5 v0.40, nav_guard.py). 모두 임시값
+    # object 모드: 물체까지 거리가 min(object_stop_distance_m, 가장 멀었던 거리 - object_stop_slack_m)보다 작으면 멈춤
+    object_stop_distance_m: float = 0.38
+    object_stop_slack_m: float = 0.03
+    # 목표에서 overshoot_near_m 안에 들어온 뒤 overshoot_far_m 넘게 멀어지면 멈춤
+    overshoot_near_m: float = 0.15
+    overshoot_far_m: float = 0.30
+
     cmd_rate_hz: float = 10.0
     cmd_input_timeout_sec: float = 0.5
     clock_watchdog_sec: float = 3.0
@@ -80,6 +88,9 @@ class Mission:
         return self.near_standoff_m + self.nav_standoff_margin_m
 
 
+# Nav2 xy_goal_tolerance (mm_navigation nav2_params.yaml). 정상 도착도 목표보다 이만큼 물체에 가까울 수 있음
+NAV_XY_GOAL_TOLERANCE = 0.05
+
 # 파라미터 이름 → Mission 필드 이름 (점이 들어간 이름만)
 _GOAL_PARAMS = {'goal.x': 'goal_x', 'goal.y': 'goal_y', 'goal.yaw': 'goal_yaw'}
 _OBJECT_PARAMS = {'object.x': 'object_x', 'object.y': 'object_y'}
@@ -93,13 +104,17 @@ _FLOAT_FIELDS = ('goal_x', 'goal_y', 'goal_yaw', 'object_x', 'object_y', 'nav_st
                  'arrival_yaw_tol', 'cmd_rate_hz', 'cmd_input_timeout_sec',
                  'clock_watchdog_sec', 'align_timeout_sec', 'align_margin_sec',
                  'grasp_timeout_sec', 'target_pose_max_age_sec', 'near_standoff_m',
-                 'expected_radius_m', 'observe_pose_timeout_sec', 'target_pose_max_x_m', 'target_pose_max_jump_m')
+                 'expected_radius_m', 'observe_pose_timeout_sec', 'target_pose_max_x_m', 'target_pose_max_jump_m',
+                 'object_stop_distance_m', 'object_stop_slack_m', 'overshoot_near_m',
+                 'overshoot_far_m')
 
 _POSITIVE_FIELDS = ('ready_timeout_sec', 'tf_max_age_sec', 'nav_timeout_sec',
                     'cancel_timeout_sec', 'arrival_xy_tol', 'arrival_yaw_tol', 'cmd_rate_hz',
                     'cmd_input_timeout_sec', 'clock_watchdog_sec', 'align_timeout_sec',
                     'grasp_timeout_sec', 'target_pose_max_age_sec', 'near_standoff_m',
-                    'expected_radius_m', 'observe_pose_timeout_sec', 'target_pose_max_x_m', 'target_pose_max_jump_m')
+                    'expected_radius_m', 'observe_pose_timeout_sec', 'target_pose_max_x_m', 'target_pose_max_jump_m',
+                    'object_stop_distance_m', 'object_stop_slack_m', 'overshoot_near_m',
+                    'overshoot_far_m')
 
 _NON_NEGATIVE_FIELDS = ('settle_sec', 'align_margin_sec', 'ready_min_wait_sec', 'final_zero_sec',
                         'nav_standoff_margin_m')
@@ -175,6 +190,15 @@ def _validate(m, group):
             raise ValueError(f'{f} must be >= 0 (got {getattr(m, f)})')
     if m.nav_only and m.align_only:
         raise ValueError('nav_only and align_only cannot both be true')
+    if m.overshoot_near_m >= m.overshoot_far_m:
+        raise ValueError(f'overshoot_near_m must be < overshoot_far_m '
+                         f'(got {m.overshoot_near_m}, {m.overshoot_far_m})')
+    # 정상 도착인데 object_too_close로 멈추지 않게
+    closest = m.approach_distance - NAV_XY_GOAL_TOLERANCE
+    if m.nav_goal_mode == 'object' and m.object_stop_distance_m >= closest:
+        raise ValueError(f'object_stop_distance_m must be < {closest:.3f} (approach distance '
+                         f'{m.approach_distance:.3f} - Nav2 tolerance {NAV_XY_GOAL_TOLERANCE}) '
+                         f'(got {m.object_stop_distance_m})')
     if m.max_realign < 0:
         raise ValueError(f'max_realign must be >= 0 (got {m.max_realign})')
     if len(m.standoff_list) != m.max_realign + 1:

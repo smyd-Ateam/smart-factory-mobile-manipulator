@@ -33,6 +33,8 @@ def test_defaults():
     assert m.grasp_timeout_code == 'UNKNOWN'
     assert m.ready_min_wait_sec == 1.0
     assert m.final_zero_sec == 1.0
+    assert (m.object_stop_distance_m, m.object_stop_slack_m) == (0.38, 0.03)     # 5.5 v0.40
+    assert (m.overshoot_near_m, m.overshoot_far_m) == (0.15, 0.30)
     assert m.target_pose_max_x_m == 2.0      # C 제안 1차값 (PR #1 2026-11-20)
     assert m.target_pose_max_jump_m == 0.1
     assert warnings == []
@@ -302,3 +304,28 @@ def test_approach_yaw_no_range_limit(value):
 def test_approach_yaw_must_be_finite(value):
     with pytest.raises(ValueError, match='approach_yaw'):
         mission_from_dict(object_params(approach_yaw=value))
+
+
+# ---- 주행 중 확인 기준 (interfaces.md 5.5 v0.40) ----
+
+def test_object_stop_distance_must_not_overlap_normal_arrival():
+    # 이동 거리 0.47 - Nav2 허용 0.05 = 0.42 m
+    mission_from_dict(object_params(object_stop_distance_m=0.41))
+    with pytest.raises(ValueError, match='object_stop_distance_m'):
+        mission_from_dict(object_params(object_stop_distance_m=0.43))
+    with pytest.raises(ValueError, match='object_stop_distance_m'):
+        mission_from_dict(object_params(nav_standoff_margin_m=0.0))
+    mission_from_dict(base_params(object_stop_distance_m=0.43))      # goal 모드는 안 씀
+
+
+def test_overshoot_near_must_be_smaller_than_far():
+    with pytest.raises(ValueError, match='overshoot_near_m'):
+        mission_from_dict(base_params(overshoot_near_m=0.30))
+
+
+@pytest.mark.parametrize('key', ['object_stop_distance_m', 'object_stop_slack_m',
+                                 'overshoot_near_m', 'overshoot_far_m'])
+@pytest.mark.parametrize('value', [0.0, -0.1, float('nan')])
+def test_nav_guard_values_must_be_positive(key, value):
+    with pytest.raises(ValueError, match=key):
+        mission_from_dict(base_params(**{key: value}))

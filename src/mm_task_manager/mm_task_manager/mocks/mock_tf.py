@@ -1,15 +1,18 @@
 """시험용 TF: map→odom (항등, stop_after_sec 뒤 발행 중단), odom→base_footprint (고정 위치),
-base_footprint→base_link (항등). 시각은 sim time. 차체는 움직이지 않는다.
+base_footprint→base_link (항등). 시각은 sim time. 차체는 기본으로 움직이지 않는다.
+follow_cmd_vel이 true면 /cmd_vel의 linear.x만큼 바라보는 방향으로 움직이고, 멈춘 위치를 로그에 남긴다 (S30, S31).
 /mock/robot_pose(시험 전용, map 기준 PoseStamped)를 받으면 그 위치로 옮긴다 (mock_nav_server teleport).
 """
 
 import math
 
-from geometry_msgs.msg import PoseStamped, TransformStamped
+from geometry_msgs.msg import PoseStamped, TransformStamped, Twist
 from rclpy.node import Node
 from tf2_ros import TransformBroadcaster
 
 from mm_task_manager.run import run
+
+PERIOD_SEC = 0.1
 
 
 def _tf(stamp, parent, child, x=0.0, y=0.0, yaw=0.0):
@@ -35,7 +38,15 @@ class MockTf(Node):
         self.stopped = False
         self.br = TransformBroadcaster(self)
         self.create_subscription(PoseStamped, '/mock/robot_pose', self._on_pose, 10)
-        self.create_timer(0.1, self._publish)
+        self.vx = 0.0
+        if self.declare_parameter('follow_cmd_vel', False).value:
+            self.create_subscription(Twist, '/cmd_vel', self._on_cmd, 10)
+        self.create_timer(PERIOD_SEC, self._publish)
+
+    def _on_cmd(self, msg):
+        if self.vx != 0.0 and msg.linear.x == 0.0:
+            self.get_logger().info(f'robot stopped at x={self.x:.3f} y={self.y:.3f}')
+        self.vx = msg.linear.x
 
     def _on_pose(self, msg):
         # map→odom이 항등이라 map 위치를 그대로 odom→base_footprint로 쓴다
@@ -48,6 +59,8 @@ class MockTf(Node):
         now = self.get_clock().now()
         sec = now.nanoseconds * 1e-9
         stamp = now.to_msg()
+        self.x += self.vx * PERIOD_SEC * math.cos(self.yaw)
+        self.y += self.vx * PERIOD_SEC * math.sin(self.yaw)
         tfs = [_tf(stamp, 'odom', 'base_footprint', self.x, self.y, self.yaw),
                _tf(stamp, 'base_footprint', 'base_link')]
         if 0.0 <= self.stop_after < sec:

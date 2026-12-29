@@ -782,3 +782,66 @@ def test_object_mode_every_align_has_expected_position():
 def test_goal_mode_align_has_no_expected_position():
     aligns = _all_aligns(make(nav_only=False), GOAL)
     assert [(a.expected_xy, a.expected_radius_m) for a in aligns] == [(None, 0.0)] * 3
+
+
+# ---- 주행 중 확인 (interfaces.md 5.5 v0.40) ----
+
+def navigating_object(**overrides):
+    """물체 (1.40, 0), 목표 (0.93, 0)으로 주행 중인 상태머신."""
+    m = make(goal_x=None, goal_y=None, goal_yaw=None, object_x=1.4, object_y=0.0, **overrides)
+    m.handle(Start(now=0.0))
+    cmds = m.handle(ready(1.0, robot_pose=(0.0, 0.0, 0.0)))
+    assert m.state == State.NAVIGATE
+    return m, of_type(cmds, SendNavGoal)[0].token
+
+
+def drive(m, x, now=5.0):
+    return m.handle(PoseSample(now=now, pose=None if x is None else (x, 0.0, 0.0), map_odom_stamp=now))
+
+
+def test_object_too_close_cancels_then_fails():
+    m, token = navigating_object()
+    assert drive(m, 0.0) == []
+    assert drive(m, 1.01) == []                                    # 0.39 m
+    assert drive(m, 1.03) == [CancelGoal(token=token)]             # 0.37 m
+    assert m.state == State.CANCELING
+    assert m.nav_guard.object_dist == pytest.approx(0.37)
+    rec = record_of(m.handle(CancelDone(now=5.2, token=token)))
+    assert m.state == State.FAILED
+    assert (rec['error_code'], rec['detail'], rec['failed_stage']) == \
+        (codes.NAV_FAILED, codes.OBJECT_TOO_CLOSE, 'NAVIGATE')
+
+
+def test_guard_stop_wins_over_late_nav_success():
+    # 취소와 도착 결과가 겹쳐도 실패로 남긴다
+    m, token = navigating_object()
+    drive(m, 0.0)
+    drive(m, 1.03)
+    rec = record_of(m.handle(NavResult(now=5.1, token=token, status=NAV_SUCCEEDED)))
+    assert (rec['final_state'], rec['detail']) == ('FAILED', codes.OBJECT_TOO_CLOSE)
+
+
+def test_guard_cancel_without_response_aborts():
+    m, _ = navigating_object()
+    drive(m, 0.0)
+    drive(m, 1.03, now=5.0)
+    assert m.handle(Tick(now=10.0)) == []
+    rec = record_of(m.handle(Tick(now=10.1)))
+    assert (rec['detail'], rec['cancel_no_response']) == (codes.OBJECT_TOO_CLOSE, True)
+
+
+def test_pose_missing_while_navigating_is_ignored():
+    m, _ = navigating_object()
+    assert drive(m, None) == []
+    assert m.state == State.NAVIGATE
+
+
+def test_goal_mode_overshoot():
+    m = make()
+    token = to_navigate(m)
+    for x in (0.0, 0.9, 1.29):
+        assert m.handle(PoseSample(now=5.0, pose=(x, GOAL[1], 0.0), map_odom_stamp=5.0)) == []
+    cmds = m.handle(PoseSample(now=6.0, pose=(1.31, GOAL[1], 0.0), map_odom_stamp=6.0))
+    assert cmds == [CancelGoal(token=token)]
+    rec = record_of(m.handle(CancelDone(now=6.2, token=token)))
+    assert (rec['error_code'], rec['detail']) == (codes.NAV_FAILED, codes.OVERSHOOT)

@@ -214,6 +214,13 @@ class TaskManagerNode(Node):
                 robot_pose=self._map_base_pose(),
                 align_server_ready=self.align_client.server_is_ready(),
                 observe_pose_server_ready=self.observe_pose_client.server_is_ready()))
+        elif state == State.NAVIGATE:
+            self._dispatch(sm.PoseSample(now=now, pose=self._map_base_pose(),
+                                         map_odom_stamp=self._map_odom_stamp()))
+            if self.machine.state == State.CANCELING:       # 주행 중 확인에 걸림 (5.5)
+                g = self.machine.nav_guard
+                obj = '' if g.object_dist is None else f'object {g.object_dist:.3f} m, '
+                self.get_logger().warn(f'stopped while navigating: {obj}goal {g.goal_dist:.3f} m')
         elif state == State.VERIFY_ARRIVAL:
             self._dispatch(sm.PoseSample(now=now, pose=self._map_base_pose(),
                                          map_odom_stamp=self._map_odom_stamp()))

@@ -21,6 +21,8 @@ ALL_CODES = frozenset({
 # 결과 기록의 detail (세부 원인)
 ARRIVAL_CHECK = 'arrival_check'      # SUCCEEDED인데 위치가 목표 범위 밖 (가짜 성공을 잡는 주 확인)
 TF_STALE = 'tf_stale'                # 상태머신이 받은 map→odom이 오래됨 (보조 확인)
+OBJECT_TOO_CLOSE = 'object_too_close'   # 주행 중 물체에 너무 가까워짐 (5.5, nav_guard.py)
+OVERSHOOT = 'overshoot'              # 주행 중 목표를 지나침 (5.5, nav_guard.py)
 TIMEOUT = 'timeout'                  # 상태머신 쪽 제한 시간 초과
 ABORTED = 'aborted'                  # Nav2 또는 관측 자세 서버가 실패로 끝냄
 REJECTED = 'rejected'                # 목표 거부

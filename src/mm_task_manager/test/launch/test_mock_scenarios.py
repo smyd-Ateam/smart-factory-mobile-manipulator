@@ -1,4 +1,4 @@
-"""mock 시나리오 S1~S29 자동 시험 (launch_testing).
+"""mock 시나리오 S1~S31 자동 시험 (launch_testing).
 
 colcon test로 실행한다 (README 참고). 시나리오마다 mock 노드와 task_manager를 띄우고,
 task_manager가 스스로 끝나기를 SCENARIO_TIMEOUT_SEC까지만 기다린다 (멈춘 시나리오가 전체를 막지 않게).
@@ -12,6 +12,7 @@ import csv
 import json
 import math
 import os
+import re
 import shutil
 import unittest
 
@@ -90,7 +91,16 @@ EXPECTED = {
     's29_observe_pose_server_missing': ('FAILED', 'NAV_NOT_READY',
                                         'observe_pose_server_unavailable', False, False,
                                         NOT_READY),
+    # 주행 중 확인 (interfaces.md 5.5 v0.40)
+    's30_object_too_close': ('FAILED', 'NAV_FAILED', 'object_too_close', False, False,
+                             TIMEOUT_FAIL),
+    's31_overshoot': ('FAILED', 'NAV_FAILED', 'overshoot', False, False, TIMEOUT_FAIL),
 }
+
+# 주행 중 확인: mock 차체(/cmd_vel을 따라 움직임)가 실제로 멈춘 x 범위. 아래는 걸리는 위치, 위는 여유 0.10 m.
+# S30은 물체 (1.40, 0)까지 0.30 m 넘게 남아야 함 (block 접촉은 약 0.20 m)
+STOP_X = {'s30_object_too_close': (1.40 - 0.38, 1.40 - 0.38 + 0.08),
+          's31_overshoot': (1.0 + 0.30, 1.0 + 0.30 + 0.10)}
 
 # 정렬 · 파지 시나리오: (Align 호출마다 standoff_m, Grasp 호출 수, 실패 단계, 재정렬 횟수)
 # near_standoff_m 0.40, standoff_list [0.35, 0.32, 0.335] (mission_test_room.yaml, 임시값)
@@ -136,7 +146,8 @@ CANCEL_TIMEOUT_SEC = 3.0       # common.yaml cancel_timeout_sec
 SERVO_VX = 0.03   # mock_align_server가 정렬 중 /servoing/cmd_vel로 보내는 값 (full.yaml)
 
 # 기본 미션 파일 (config/ 기준). 없으면 mission_test_room.yaml (object 모드, 물체 (1.40, 0))
-MISSION_BASE = {'s12_goal_mode': os.path.join('mock', 'mission_goal_mode.yaml')}
+_GOAL_MODE_FILE = os.path.join('mock', 'mission_goal_mode.yaml')
+MISSION_BASE = {'s12_goal_mode': _GOAL_MODE_FILE, 's31_overshoot': _GOAL_MODE_FILE}
 
 # mock_nav_server가 받아야 하는 이동 목표 (x, y, yaw). mock 차체 출발 위치는 common.yaml.
 # object 모드: 물체에서 0.47 m (= near_standoff_m 0.40 + margin 0.07), approach_yaw 0.0 (interfaces.md 5.5)
@@ -153,6 +164,7 @@ NAV_GOAL = {name: _GOAL_DEFAULT for name in EXPECTED
             if name not in ('s4_not_ready', 's10_cmd_vel_conflict')}
 NAV_GOAL.update({
     's12_goal_mode': _GOAL_GOAL_MODE,
+    's31_overshoot': _GOAL_GOAL_MODE,
     's4_not_ready': None,                                     # 목표 안 보냄
     's10_cmd_vel_conflict': None,
     's27_observe_pose_aborted': None,
@@ -193,17 +205,18 @@ def generate_test_description(scenario):
     if scenario in FULL and scenario not in NO_OBSERVE_POSE_SERVER:
         full_mocks.append(node('mock_observe_pose_server',
                                {'goal_log_path': os.path.join(out_dir, 'pose_goals.csv')}))
+    mock_tf = node('mock_tf')
     return LaunchDescription(full_mocks + [
         node('mock_clock', use_sim_time=False),
         node('mock_lifecycle'),
-        node('mock_tf'),
+        mock_tf,
         node('mock_nav_server', {'goal_log_path': os.path.join(out_dir, 'goals.csv')}),
         node('mock_cmd_publisher'),
         node('cmd_recorder', {'csv_path': os.path.join(out_dir, 'record.csv')}),
         TimerAction(period=FULL_START_DELAY_SEC if scenario in FULL else START_DELAY_SEC,
                     actions=[task_manager]),
         launch_testing.actions.ReadyToTest(),
-    ]), {'task_manager': task_manager, 'out_dir': out_dir, 'scenario': scenario}
+    ]), {'task_manager': task_manager, 'mock_tf': mock_tf, 'out_dir': out_dir, 'scenario': scenario}
 
 
 class TestRun(unittest.TestCase):
@@ -369,6 +382,21 @@ class TestResult(unittest.TestCase):
         canceling = record['stage_durations']['CANCELING']
         self.assertGreaterEqual(canceling, CANCEL_TIMEOUT_SEC)
         self.assertLess(canceling, CANCEL_TIMEOUT_SEC + 0.5)
+
+    def test_nav_guard_stops_robot(self, proc_output, mock_tf, task_manager, out_dir, scenario):
+        # S30, S31: 차체가 정해진 범위 안에서 실제로 멈추고, CANCELING부터 /cmd_vel은 0.
+        # 그 밖의 시나리오에서는 주행 중 확인에 걸리지 않음
+        text = ''.join(io.text.decode(errors='replace') for io in proc_output[task_manager])
+        if scenario not in STOP_X:
+            self.assertEqual(text.count('stopped while navigating'), 0)
+            return
+        self.assertEqual(text.count('stopped while navigating'), 1)
+        tf_text = ''.join(io.text.decode(errors='replace') for io in proc_output[mock_tf])
+        stops = [float(x) for x in re.findall(r'robot stopped at x=(\S+)', tf_text)]
+        self.assertEqual(len(stops), 1, stops)
+        low, high = STOP_X[scenario]
+        self.assertGreater(stops[0], low)
+        self.assertLess(stops[0], high)
 
     def test_nav_goal_mode(self, out_dir, scenario):
         record, _, _ = _load(out_dir)

@@ -1,7 +1,7 @@
 """mock 시나리오 실행 (Gazebo · Nav2 없음).
 
 ros2 launch mm_task_manager mock_nav_only.launch.py scenario:=s1_normal out_dir:=<결과 폴더>
-S12(goal 모드)는 mission:=<share>/config/mock/mission_goal_mode.yaml 을 같이 준다.
+S12, S31(goal 모드)은 mission:=<share>/config/mock/mission_goal_mode.yaml 을 같이 준다.
 S16~S24, S26~S29(정렬 · 파지까지)는 config/mock/full.yaml(nav_only false)을 더하고 mock_align_server,
 mock_grasp_server, mock_target_pose, mock_observe_pose_server(S29 제외)를 같이 띄운다 (test_mock_scenarios.py와 같음).
 결과: <out_dir>/<scenario>.jsonl (상태머신 결과),

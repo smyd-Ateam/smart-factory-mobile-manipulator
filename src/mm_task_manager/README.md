@@ -77,6 +77,8 @@ mock 결과: `<out_dir>/<scenario>.jsonl` (상태머신 결과), `<out_dir>/<sce
 | `s27_observe_pose_aborted` | 출발 전 far 전환 실패 | `UNKNOWN` / `aborted` (실패 단계 `OBSERVE_POSE`), 이동 목표 안 보냄 |
 | `s28_observe_pose_timeout` | 도착 뒤 near 전환이 안 끝남 | 3.0 s 뒤 취소 → `UNKNOWN` / `timeout`, 정렬 안 함 |
 | `s29_observe_pose_server_missing` | 관측 자세 서버 없음 | `NAV_NOT_READY` / `observe_pose_server_unavailable`, 이동 목표 안 보냄 |
+| `s30_object_too_close` | 목표를 지나 물체 쪽으로 계속 감 (0.25 m/s) | 물체까지 0.38 m 안에서 멈추고 취소 → `NAV_FAILED` / `object_too_close` |
+| `s31_overshoot` | goal 모드에서 목표를 지나 계속 감 | 목표에서 0.30 m 넘게 멀어지면 멈추고 취소 → `NAV_FAILED` / `overshoot` |
 
 S1~S11은 기본 미션(object 모드, 물체 (1.40, 0))으로 돌고, 목표는 (0.93, 0, 0)이다 (이동 거리 0.40 + 0.07). mock 차체는 (1.0, 0)에 있어 도착 허용 오차(0.15 m) 안이다.
 
@@ -85,6 +87,7 @@ S16~S24, S26~S29는 `config/mock/full.yaml`(`nav_only: false`, 자세 전환 제
 mock 노드: `mock_clock`(`/clock`), `mock_lifecycle`(`is_active`), `mock_tf`(TF), `mock_nav_server`(`/navigate_to_pose`), `mock_cmd_publisher`(충돌용 `/cmd_vel`), `cmd_recorder`(`/cmd_vel`, `/task_manager/state` CSV). `task_manager`는 3 s 늦게 시작한다
 
 - `mock_nav_server`의 `teleport_on_success: true`(S13~S15): 성공 직전에 시험 전용 토픽 `/mock/robot_pose`로 목표 위치를 보내고, `mock_tf`가 차체를 그 위치로 옮긴다. 계산한 목표에 실제로 도착한 것처럼 도착 확인까지 시험하기 위함. mock끼리만 쓰는 토픽이라 interfaces.md에는 넣지 않는다
+- `mock_tf`의 `follow_cmd_vel: true`(S30, S31): mock 차체가 `/cmd_vel`을 따라 움직여서 실제로 멈춘 위치까지 확인한다
 
 ## 이동 목표 (미션 YAML)
 
@@ -161,7 +164,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q test --ignore=test/launch
 
 `~/.local`에 pytest를 따로 설치한 환경에서는 ROS의 `launch_testing` 플러그인과 충돌하므로 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`을 붙인다 (`visual_servoing` README 참고). `test/launch`는 launch_testing 플러그인이 있어야 하므로 제외한다. `test/test_observe_pose_client.py`는 클라이언트와 mock 서버를 실제로 띄우므로 ROS 환경(`source install/setup.bash`, `project_interfaces` 빌드)이 필요하다.
 
-mock 시나리오 S1~S29 자동 시험 (launch_testing):
+mock 시나리오 S1~S31 자동 시험 (launch_testing):
 
 ```bash
 PYTHONNOUSERSITE=1 colcon test --packages-select mm_task_manager
@@ -183,16 +186,25 @@ PYTHONNOUSERSITE=1 colcon test-result --verbose
 |---|---|
 | `NAV_NOT_READY` | 제한 시간 안에 Nav2 활성화 · `map→odom` · `/navigate_to_pose` 서버(`nav_only: false`면 정렬 · 관측 자세 서버도)가 준비되지 않음. 목표를 보내지 않음 |
 
-`NAV_FAILED`의 세부 원인은 결과 기록의 `detail`에 남긴다: `arrival_check`, `tf_stale`, `timeout`, `aborted`, `rejected`, `canceled`
+`NAV_FAILED`의 세부 원인은 결과 기록의 `detail`에 남긴다: `arrival_check`, `tf_stale`, `object_too_close`, `overshoot`, `timeout`, `aborted`, `rejected`, `canceled`
 
 `OBJECT_NOT_FOUND`는 정렬 서버(D)가 돌려준 경우 detail이 비어 있고, 상태머신이 정렬 뒤 `target_pose`를 못 받은 경우 `target_pose_stale`이다
+
+## 주행 중 확인
+
+`NAVIGATE` 동안 10 Hz로 `map→base_link`를 보고, 걸리면 바로 `/cmd_vel` 0, 이동 취소, `NAV_FAILED` (interfaces.md 5.5 v0.40, `nav_guard.py`). 그때의 거리는 경고 로그(`stopped while navigating`)에 남는다.
+
+- `object_too_close` (object 모드): 물체까지 거리 < min(`object_stop_distance_m` 0.38, 이번 주행에서 가장 멀었던 거리 − `object_stop_slack_m` 0.03). 뒤쪽 값은 이전 실행이 끝난 자리(물체에서 약 0.36 m)에서 출발할 때 바로 걸리지 않게 하려는 것
+- `overshoot`: 목표 `overshoot_near_m`(0.15) 안에 들어온 뒤 `overshoot_far_m`(0.30) 넘게 멀어짐
+- `controller_server`가 받는 TF만 멈추는 경우(추정, `mm_navigation` README의 TF 멈춤)에 물체를 밀지 않으려는 안전장치다. 상태머신이 받는 TF도 같이 멈추면 못 잡는다
+- `object_stop_distance_m`이 정상 도착 범위(이동 거리 − Nav2 허용 0.05 m)와 겹치면 시작할 때 오류
 
 ## 도착 확인과 가짜 성공
 
 Nav2가 SUCCEEDED를 돌려줘도 `map→base_link`를 목표와 비교한다 (±0.15 m, ±0.35 rad). `/amcl_pose`는 움직여야 갱신되므로 쓰지 않는다.
 
 - 가짜 성공을 실제로 잡는 것은 `arrival_check`(위치 비교)다.
-- 지금까지 본 가짜 성공(`mm_navigation/README.md`)은 controller_server가 본 `map→odom`이 오래돼서 생긴 것으로 추정된다. 그때 상태머신이 받는 TF는 멀쩡할 수 있으므로 `tf_stale`(상태머신 쪽 TF 신선도 확인)만으로는 잡지 못할 수 있다. `tf_stale`은 보조 확인이다.
+- 지금까지 본 가짜 성공(`mm_navigation/README.md`)은 controller_server가 받는 TF가 멈춰서 생긴 것으로 추정된다. 그때 상태머신이 받는 TF는 멀쩡할 수 있으므로 `tf_stale`(상태머신 쪽 TF 신선도 확인)만으로는 잡지 못할 수 있다. `tf_stale`은 보조 확인이다.
 - AMCL은 `map→odom` 시각을 `transform_tolerance`(1.0 s)만큼 미래로 찍으므로, 미래 시각은 신선한 것으로 본다.
 
 ## 재시도
